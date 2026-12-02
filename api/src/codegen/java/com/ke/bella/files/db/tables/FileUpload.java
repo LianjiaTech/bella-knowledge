@@ -189,6 +189,31 @@ public class FileUpload extends TableImpl<FileUploadRecord> {
     }
 
     /**
+     * The column <code>file_upload.auto_complete</code>. 是否自动完成
+     */
+    public final TableField<FileUploadRecord, Boolean> AUTO_COMPLETE = createField(DSL.name("auto_complete"), SQLDataType.BOOLEAN.nullable(false).defaultValue(DSL.inline(false, SQLDataType.BOOLEAN)), this, "是否自动完成");
+
+    /**
+     * The column <code>file_upload.expected_parts</code>. 预期分片数
+     */
+    public final TableField<FileUploadRecord, Integer> EXPECTED_PARTS = createField(DSL.name("expected_parts"), SQLDataType.INTEGER, this, "预期分片数");
+
+    /**
+     * The column <code>file_upload.expected_bytes</code>. 预期总大小
+     */
+    public final TableField<FileUploadRecord, Long> EXPECTED_BYTES = createField(DSL.name("expected_bytes"), SQLDataType.BIGINT, this, "预期总大小");
+
+    /**
+     * The column <code>file_upload.last_part_etag</code>. 完成时最后一片ETag
+     */
+    public final TableField<FileUploadRecord, String> LAST_PART_ETAG = createField(DSL.name("last_part_etag"), SQLDataType.VARCHAR(256), this, "完成时最后一片ETag");
+
+    /**
+     * The column <code>file_upload.last_part_size</code>. 完成时最后一片大小
+     */
+    public final TableField<FileUploadRecord, Long> LAST_PART_SIZE = createField(DSL.name("last_part_size"), SQLDataType.BIGINT, this, "完成时最后一片大小");
+
+    /**
      * Create an aliased <code>file_upload</code> table reference
      */
     public FileUpload(String alias) {

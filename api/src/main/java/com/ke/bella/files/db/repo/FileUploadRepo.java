@@ -33,6 +33,7 @@ public class FileUploadRepo implements BaseRepo {
                 .set(FILE_UPLOAD.TYPE, row.getType()).set(FILE_UPLOAD.CHARSET, row.getCharset())
                 .set(FILE_UPLOAD.BUCKET, row.getBucket()).set(FILE_UPLOAD.PATH, row.getPath())
                 .set(FILE_UPLOAD.DECLARED_BYTES, row.getDeclaredBytes()).set(FILE_UPLOAD.STORAGE_UPLOAD_ID, row.getStorageUploadId())
+                .set(FILE_UPLOAD.AUTO_COMPLETE, row.getAutoComplete())
                 .set(FILE_UPLOAD.ANCESTOR_ID, row.getAncestorId()).set(FILE_UPLOAD.METADATA, row.getMetadata())
                 .set(FILE_UPLOAD.DESCRIPTION, row.getDescription()).set(FILE_UPLOAD.CITIES, row.getCities())
                 .set(FILE_UPLOAD.TAGS, row.getTags()).set(FILE_UPLOAD.STATUS, row.getStatus())
@@ -50,6 +51,24 @@ public class FileUploadRepo implements BaseRepo {
     public boolean casStatus(String uploadId, String from, String to) {
         return db.update(FILE_UPLOAD).set(FILE_UPLOAD.STATUS, to).set(FILE_UPLOAD.MTIME, LocalDateTime.now())
                 .where(FILE_UPLOAD.UPLOAD_ID.eq(uploadId).and(FILE_UPLOAD.STATUS.eq(from))).execute() > 0;
+    }
+
+    public boolean recordCompletionMetadata(String uploadId, int parts, long bytes) {
+        LocalDateTime now = LocalDateTime.now();
+        return db.update(FILE_UPLOAD).set(FILE_UPLOAD.EXPECTED_PARTS, parts).set(FILE_UPLOAD.EXPECTED_BYTES, bytes)
+                .set(FILE_UPLOAD.MTIME, now)
+                .where(FILE_UPLOAD.UPLOAD_ID.eq(uploadId).and(FILE_UPLOAD.AUTO_COMPLETE.eq(true))
+                        .and(FILE_UPLOAD.STATUS.eq("PENDING")).and(FILE_UPLOAD.EXPIRES_AT.ge(now))
+                        .and(FILE_UPLOAD.EXPECTED_PARTS.isNull()).and(FILE_UPLOAD.EXPECTED_BYTES.isNull())).execute() == 1;
+    }
+
+    public boolean startAutoCompletion(String uploadId, int parts, long bytes, String lastEtag, long lastSize) {
+        LocalDateTime now = LocalDateTime.now();
+        return db.update(FILE_UPLOAD).set(FILE_UPLOAD.STATUS, "COMPLETING").set(FILE_UPLOAD.LAST_PART_ETAG, lastEtag)
+                .set(FILE_UPLOAD.LAST_PART_SIZE, lastSize).set(FILE_UPLOAD.MTIME, now)
+                .where(FILE_UPLOAD.UPLOAD_ID.eq(uploadId).and(FILE_UPLOAD.AUTO_COMPLETE.eq(true))
+                        .and(FILE_UPLOAD.STATUS.eq("PENDING")).and(FILE_UPLOAD.EXPIRES_AT.ge(now))
+                        .and(FILE_UPLOAD.EXPECTED_PARTS.eq(parts)).and(FILE_UPLOAD.EXPECTED_BYTES.eq(bytes))).execute() == 1;
     }
 
     public void bindFileId(String uploadId, String fileId) {

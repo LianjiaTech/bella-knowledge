@@ -7,6 +7,7 @@ import java.io.StringWriter;
 import java.nio.file.AccessDeniedException;
 
 import org.apache.commons.lang3.NotImplementedException;
+import org.springframework.beans.TypeMismatchException;
 import org.springframework.core.MethodParameter;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
@@ -80,7 +81,7 @@ public class FileApiResponseAdvice implements ResponseBodyAdvice<Object> {
         } else if(e instanceof MaxUploadSizeExceededException) {
             code = 413;
             msg = String.format("File size exceeds the maximum limit of %s.", MAX_FILE_SIZE);
-        } else if(e instanceof IllegalArgumentException) {
+        } else if(e instanceof IllegalArgumentException || e instanceof TypeMismatchException) {
             code = 400;
         } else if(e instanceof HttpMessageNotReadableException) {
             code = 400;

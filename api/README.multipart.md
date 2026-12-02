@@ -1,0 +1,12 @@
+# 分片上传自动完成
+
+1. `POST /v1/uploads` 的 JSON 中设置 `auto_complete: true`。省略时默认关闭；原有客户端仍需调用 `/complete`。创建时的 `bytes` 可省略。
+2. 向 `POST /v1/uploads/{upload_id}/parts` 提交 multipart 表单。普通分片提交 `part_number` 和 `data`；最后一片还需提交 `is_last=true`、`total_parts` 和 `total_bytes`。`total_parts` 等于该片编号（1–10000），`total_bytes` 必须为正、在系统上限以内，并与创建时声明的 `bytes` 一致（如已声明）。未开启自动完成的会话拒绝这些附加参数。
+3. 每次分片请求仍返回 `upload.part`。最后一片可以先到，后续分片也会触发检查。自动合并要求恰好 `total_parts` 片，编号连续，非末片至少 5 MiB，且总字节数与 `total_bytes` 相同。
+4. `GET /v1/uploads/{upload_id}` 返回 `Upload`。只有 `completed` 返回 `file`；`pending`、`completing`、`cancelled`、`expired` 不返回该字段。`expired` 是对过期 `pending` 的查询结果，不是新的数据库状态。
+
+`pending` 时可重传同一编号覆盖原分片；重试最后一片时，已提交的 `total_parts` 和 `total_bytes` 不能修改。进入 `completing` 后不再覆盖分片；相同总量和分片大小的末片重试返回已接受的分片回执。开启自动完成的会话串行处理同一会话的写操作；`upload_busy` 表示可重试。
+
+如果自动合并失败，分片成功回执仍然有效。`pending` 可修正分片或调用 `/complete` 按原有规则手动完成，`completing` 可调用 `/complete` 继续完成，即使会话已经超过有效期。对已完成的会话再次调用 `/complete` 返回同一文件。
+
+部署时先执行 `sql/26-update.20261202.sql`。本地存储将上传中的分片保存在对象所在文件系统；多实例使用本地存储时应共享挂载目录。

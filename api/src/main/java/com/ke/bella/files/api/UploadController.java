@@ -1,6 +1,7 @@
 package com.ke.bella.files.api;
 
 import java.io.IOException;
+import java.io.InputStream;
 
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -35,8 +36,18 @@ public class UploadController {
     @PostMapping("/{upload_id}/parts")
     public UploadPart uploadPart(@PathVariable("upload_id") String uploadId,
             @RequestParam("data") MultipartFile data,
-            @RequestParam("part_number") int partNumber) throws IOException {
-        return uploadService.uploadPart(uploadId, partNumber, data.getInputStream(), data.getSize());
+            @RequestParam("part_number") int partNumber,
+            @RequestParam(value = "is_last", required = false) Boolean isLast,
+            @RequestParam(value = "total_parts", required = false) Integer totalParts,
+            @RequestParam(value = "total_bytes", required = false) Long totalBytes) throws IOException {
+        try (InputStream input = data.getInputStream()) {
+            return uploadService.uploadPart(uploadId, partNumber, input, data.getSize(), isLast, totalParts, totalBytes);
+        }
+    }
+
+    @GetMapping("/{upload_id}")
+    public Upload get(@PathVariable("upload_id") String uploadId) {
+        return uploadService.get(uploadId);
     }
 
     @PostMapping("/{upload_id}/complete")

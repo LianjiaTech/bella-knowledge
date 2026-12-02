@@ -42,6 +42,11 @@ public class FileUploadDB implements Serializable {
     private String        cuName;
     private LocalDateTime ctime;
     private LocalDateTime mtime;
+    private Boolean       autoComplete;
+    private Integer       expectedParts;
+    private Long          expectedBytes;
+    private String        lastPartEtag;
+    private Long          lastPartSize;
 
     public FileUploadDB() {}
 
@@ -72,6 +77,11 @@ public class FileUploadDB implements Serializable {
         this.cuName = value.cuName;
         this.ctime = value.ctime;
         this.mtime = value.mtime;
+        this.autoComplete = value.autoComplete;
+        this.expectedParts = value.expectedParts;
+        this.expectedBytes = value.expectedBytes;
+        this.lastPartEtag = value.lastPartEtag;
+        this.lastPartSize = value.lastPartSize;
     }
 
     public FileUploadDB(
@@ -100,7 +110,12 @@ public class FileUploadDB implements Serializable {
         Long          cuid,
         String        cuName,
         LocalDateTime ctime,
-        LocalDateTime mtime
+        LocalDateTime mtime,
+        Boolean       autoComplete,
+        Integer       expectedParts,
+        Long          expectedBytes,
+        String        lastPartEtag,
+        Long          lastPartSize
     ) {
         this.id = id;
         this.uploadId = uploadId;
@@ -128,6 +143,11 @@ public class FileUploadDB implements Serializable {
         this.cuName = cuName;
         this.ctime = ctime;
         this.mtime = mtime;
+        this.autoComplete = autoComplete;
+        this.expectedParts = expectedParts;
+        this.expectedBytes = expectedBytes;
+        this.lastPartEtag = lastPartEtag;
+        this.lastPartSize = lastPartSize;
     }
 
     /**
@@ -494,6 +514,76 @@ public class FileUploadDB implements Serializable {
         this.mtime = mtime;
     }
 
+    /**
+     * Getter for <code>file_upload.auto_complete</code>. 是否自动完成
+     */
+    public Boolean getAutoComplete() {
+        return this.autoComplete;
+    }
+
+    /**
+     * Setter for <code>file_upload.auto_complete</code>. 是否自动完成
+     */
+    public void setAutoComplete(Boolean autoComplete) {
+        this.autoComplete = autoComplete;
+    }
+
+    /**
+     * Getter for <code>file_upload.expected_parts</code>. 预期分片数
+     */
+    public Integer getExpectedParts() {
+        return this.expectedParts;
+    }
+
+    /**
+     * Setter for <code>file_upload.expected_parts</code>. 预期分片数
+     */
+    public void setExpectedParts(Integer expectedParts) {
+        this.expectedParts = expectedParts;
+    }
+
+    /**
+     * Getter for <code>file_upload.expected_bytes</code>. 预期总大小
+     */
+    public Long getExpectedBytes() {
+        return this.expectedBytes;
+    }
+
+    /**
+     * Setter for <code>file_upload.expected_bytes</code>. 预期总大小
+     */
+    public void setExpectedBytes(Long expectedBytes) {
+        this.expectedBytes = expectedBytes;
+    }
+
+    /**
+     * Getter for <code>file_upload.last_part_etag</code>. 完成时最后一片ETag
+     */
+    public String getLastPartEtag() {
+        return this.lastPartEtag;
+    }
+
+    /**
+     * Setter for <code>file_upload.last_part_etag</code>. 完成时最后一片ETag
+     */
+    public void setLastPartEtag(String lastPartEtag) {
+        this.lastPartEtag = lastPartEtag;
+    }
+
+    /**
+     * Getter for <code>file_upload.last_part_size</code>. 完成时最后一片大小
+     */
+    public Long getLastPartSize() {
+        return this.lastPartSize;
+    }
+
+    /**
+     * Setter for <code>file_upload.last_part_size</code>. 完成时最后一片大小
+     */
+    public void setLastPartSize(Long lastPartSize) {
+        this.lastPartSize = lastPartSize;
+    }
+
     @Override
     public String toString() {
         StringBuilder sb = new StringBuilder("FileUploadDB (");
@@ -524,6 +614,11 @@ public class FileUploadDB implements Serializable {
         sb.append(", ").append(cuName);
         sb.append(", ").append(ctime);
         sb.append(", ").append(mtime);
+        sb.append(", ").append(autoComplete);
+        sb.append(", ").append(expectedParts);
+        sb.append(", ").append(expectedBytes);
+        sb.append(", ").append(lastPartEtag);
+        sb.append(", ").append(lastPartSize);
 
         sb.append(")");
         return sb.toString();

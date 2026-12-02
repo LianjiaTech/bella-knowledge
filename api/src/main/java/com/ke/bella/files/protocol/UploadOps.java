@@ -10,6 +10,7 @@ public class UploadOps {
         private String filename;
         private String purpose;
         private Long bytes;
+        private boolean autoComplete;
         private String mimeType;
         private String spaceCode;
         private String ancestorId;
