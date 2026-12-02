@@ -36,8 +36,9 @@ import com.ke.bella.files.protocol.UploadException;
 import com.ke.bella.files.protocol.UploadOps.CompleteUploadOp;
 import com.ke.bella.files.protocol.UploadOps.CreateUploadOp;
 import com.ke.bella.files.protocol.UploadPart;
+import com.ke.bella.files.service.lock.DistributedLock;
+import com.ke.bella.files.service.lock.DistributedLock.LockUnavailableException;
 import com.ke.bella.files.service.lock.FileUniquenessLock;
-import com.ke.bella.files.service.lock.UploadSessionLock;
 import com.ke.bella.files.service.storage.StoragePart;
 import com.ke.bella.files.service.storage.StorageService;
 import com.ke.bella.files.utils.BellaContextHelper;
@@ -56,6 +57,8 @@ public class UploadService {
     // declared_bytes 列非空，未声明大小的会话用 -1 占位
     public static final long UNDECLARED_BYTES = -1L;
     private static final long FILE_LOCK_TIMEOUT_MS = 10000L;
+    private static final long UPLOAD_LOCK_WAIT_MS = 10000L;
+    private static final String UPLOAD_LOCK_PREFIX = "file-api:upload:";
     private static final IDGenerator UPLOAD_ID_GENERATOR = new IDGenerator("upload-");
 
     @Autowired
@@ -69,7 +72,7 @@ public class UploadService {
     @Autowired
     private FileUniquenessLock fileUniquenessLock;
     @Autowired
-    private UploadSessionLock uploadSessionLock;
+    private DistributedLock distributedLock;
     @Value("${bella.file-api.upload.max-bytes:5368709120}")
     private long maxBytes;
     @Value("${bella.file-api.upload.session-ttl-hours:720}")
@@ -153,7 +156,7 @@ public class UploadService {
             requirePending(session);
             return storePart(session, partNumber, inputStream, contentLength);
         }
-        return uploadSessionLock.execute(uploadId, () -> {
+        return withUploadLock(uploadId, () -> {
             FileUploadDB current = loadSession(uploadId);
             boolean last = Boolean.TRUE.equals(isLast);
             if(last) {
@@ -269,7 +272,18 @@ public class UploadService {
         }
         Supplier<Upload> complete = () ->
                 withFileLock(session, () -> completeLocked(loadSession(uploadId), op, null));
-        return Boolean.TRUE.equals(session.getAutoComplete()) ? uploadSessionLock.execute(uploadId, complete) : complete.get();
+        return Boolean.TRUE.equals(session.getAutoComplete()) ? withUploadLock(uploadId, complete) : complete.get();
+    }
+
+    private <T> T withUploadLock(String uploadId, Supplier<T> action) {
+        try {
+            return distributedLock.execute(UPLOAD_LOCK_PREFIX + uploadId, UPLOAD_LOCK_WAIT_MS, action);
+        } catch (LockUnavailableException exception) {
+            throw conflict("upload_busy", "another operation is in progress; retry the request");
+        } catch (InterruptedException exception) {
+            Thread.currentThread().interrupt();
+            throw conflict("upload_busy", "waiting for the upload was interrupted; retry the request");
+        }
     }
 
     private Upload withFileLock(FileUploadDB session, Supplier<Upload> action) {
@@ -361,7 +375,7 @@ public class UploadService {
     public Upload cancel(String uploadId) {
         FileUploadDB session = loadSession(uploadId);
         if(Boolean.TRUE.equals(session.getAutoComplete())) {
-            return uploadSessionLock.execute(uploadId, () -> cancelPending(loadSession(uploadId)));
+            return withUploadLock(uploadId, () -> cancelPending(loadSession(uploadId)));
         }
         return cancelPending(session);
     }

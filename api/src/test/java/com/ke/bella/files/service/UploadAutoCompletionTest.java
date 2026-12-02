@@ -44,8 +44,9 @@ import com.ke.bella.files.protocol.OpenAIFile;
 import com.ke.bella.files.protocol.UploadException;
 import com.ke.bella.files.protocol.UploadOps.CreateUploadOp;
 import com.ke.bella.files.protocol.UploadPart;
+import com.ke.bella.files.service.lock.DistributedLock;
+import com.ke.bella.files.service.lock.DistributedLock.LockUnavailableException;
 import com.ke.bella.files.service.lock.FileUniquenessLock;
-import com.ke.bella.files.service.lock.UploadSessionLock;
 import com.ke.bella.files.service.storage.StoragePart;
 import com.ke.bella.files.service.storage.StorageService;
 import com.ke.bella.openapi.BellaContext;
@@ -54,6 +55,7 @@ import com.ke.bella.openapi.Operator;
 public class UploadAutoCompletionTest {
     private static final String ID = "upload-1";
     private static final String SPACE = "sp-a";
+    private static final String UPLOAD_LOCK_KEY = "file-api:upload:" + ID;
     private static final long MIN = UploadService.PART_SIZE_MIN;
     private static final long MAX = 4 * MIN;
 
@@ -66,17 +68,17 @@ public class UploadAutoCompletionTest {
     private final OpenAIFile file = OpenAIFile.builder().id("file-1").bytes(11L).build();
     private final TreeMap<Integer, StoragePart> uploadedParts = new TreeMap<>();
     private final Object uploadLock = new Object();
+    private final DistributedLock distributedLock = mock(DistributedLock.class);
 
     @Before
-    public void setup() {
+    public void setup() throws Exception {
         setOperator();
         FileUniquenessLock fileLock = mock(FileUniquenessLock.class);
-        UploadSessionLock sessionLock = mock(UploadSessionLock.class);
         when(fileLock.executeWithLock(anyString(), anyString(), anyString(), anyLong(), any()))
                 .thenAnswer(call -> ((Supplier<?>) call.getArgument(4)).get());
-        when(sessionLock.execute(eq(ID), any())).thenAnswer(call -> {
+        when(distributedLock.execute(eq(UPLOAD_LOCK_KEY), eq(10_000L), any())).thenAnswer(call -> {
             synchronized (uploadLock) {
-                return ((Supplier<?>) call.getArgument(1)).get();
+                return ((Supplier<?>) call.getArgument(2)).get();
             }
         });
         BucketConfig buckets = new BucketConfig();
@@ -86,7 +88,7 @@ public class UploadAutoCompletionTest {
         ReflectionTestUtils.setField(service, "fileService", files);
         ReflectionTestUtils.setField(service, "bucketConfig", buckets);
         ReflectionTestUtils.setField(service, "fileUniquenessLock", fileLock);
-        ReflectionTestUtils.setField(service, "uploadSessionLock", sessionLock);
+        ReflectionTestUtils.setField(service, "distributedLock", distributedLock);
         ReflectionTestUtils.setField(service, "maxBytes", MAX);
         ReflectionTestUtils.setField(service, "sessionTtlHours", 24L);
         row.setUploadId(ID);
@@ -201,6 +203,17 @@ public class UploadAutoCompletionTest {
         verifyNoInteractions(storage);
         assertNull(row.getExpectedParts());
         assertEquals("pending", service.get(ID).getStatus());
+    }
+
+    @Test
+    public void busySessionLockReturnsRetryableConflictWithoutWriting() throws Exception {
+        doThrow(new LockUnavailableException()).when(distributedLock).execute(eq(UPLOAD_LOCK_KEY), eq(10_000L), any());
+
+        UploadException error = assertThrows(UploadException.class, () -> last(1, 11L, 11L));
+
+        assertEquals(409, error.getHttpStatus());
+        assertEquals("upload_busy", error.getErrorCode());
+        verifyNoInteractions(storage);
     }
 
     @Test

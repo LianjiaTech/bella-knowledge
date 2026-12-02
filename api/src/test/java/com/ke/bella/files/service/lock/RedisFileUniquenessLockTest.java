@@ -11,7 +11,6 @@ import java.util.concurrent.TimeUnit;
 import org.junit.Before;
 import org.junit.Test;
 import org.junit.runner.RunWith;
-import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.MockitoJUnitRunner;
 import org.redisson.api.RLock;
@@ -32,11 +31,11 @@ public class RedisFileUniquenessLockTest {
     private RLock writeLock;
     @Mock
     private RLock uniquenessLock;
-    @InjectMocks
     private RedisFileUniquenessLock fileLock;
 
     @Before
     public void setup() {
+        fileLock = new RedisFileUniquenessLock(new RedisDistributedLock(redissonClient));
         when(redissonClient.getReadWriteLock("file-api:file:move:sp-a")).thenReturn(readWriteLock);
         when(readWriteLock.readLock()).thenReturn(readLock);
         when(readWriteLock.writeLock()).thenReturn(writeLock);
