@@ -246,13 +246,60 @@ public class UploadAutoCompletionTest {
     }
 
     @Test
-    public void extraPartsBlockAutomaticMergeButManualCompletionCanRecover() {
+    public void extraPartsBlockBothCompletionPathsEvenWhenBytesMatch() {
         send(1, MIN);
         send(3, 1L);
-        last(2, MIN, 2 * MIN);
+        last(2, MIN, 2 * MIN + 1L);
+        assertEquals("invalid_parts", assertThrows(UploadException.class, () -> service.complete(ID, null)).getErrorCode());
         assertEquals("pending", service.get(ID).getStatus());
         verify(storage, never()).completeMultipartUpload(anyString(), anyString(), anyString(), anyList());
+        verify(repo, never()).bindFileId(ID, "file-1");
+    }
+
+    @Test
+    public void manualCompletionCannotBypassExpectedBytesWhenBytesWereNotDeclared() {
+        last(1, 101L, 100L);
+        assertEquals("invalid_parts", assertThrows(UploadException.class, () -> service.complete(ID, null)).getErrorCode());
+        assertEquals("pending", service.get(ID).getStatus());
+        verify(storage, never()).completeMultipartUpload(anyString(), anyString(), anyString(), anyList());
+        verify(repo, never()).bindFileId(ID, "file-1");
+
+        doThrow(new IllegalStateException("temporary listing failure"))
+                .doAnswer(call -> new ArrayList<>(uploadedParts.values()))
+                .when(storage).listParts("bucket", "target", "multipart");
+        last(1, 100L, 100L);
+        assertEquals("pending", service.get(ID).getStatus());
         assertEquals("completed", service.complete(ID, null).getStatus());
+    }
+
+    @Test
+    public void recoveryChecksPublishedObjectSizeWithoutListingParts() {
+        row.setStatus("COMPLETING");
+        row.setDeclaredBytes(11L);
+        row.setExpectedParts(1);
+        row.setExpectedBytes(11L);
+        when(storage.objectExists("bucket", "target")).thenReturn(true);
+        when(storage.objectSize("bucket", "target")).thenReturn(12L, 11L);
+
+        assertEquals("invalid_completed_size", assertThrows(UploadException.class, () -> service.complete(ID, null)).getErrorCode());
+        assertEquals("completing", service.get(ID).getStatus());
+        verify(repo, never()).bindFileId(ID, "file-1");
+        assertEquals("completed", service.complete(ID, null).getStatus());
+        verify(storage, never()).listParts(anyString(), anyString(), anyString());
+        verify(storage, never()).completeMultipartUpload(anyString(), anyString(), anyString(), anyList());
+    }
+
+    @Test
+    public void recoveryDoesNotFinalizeAnExistingFileWithMismatchedBytes() {
+        row.setStatus("COMPLETING");
+        row.setExpectedParts(1);
+        row.setExpectedBytes(11L);
+        fileDB.setBytes(12L);
+        when(files.getFile0("file-1")).thenReturn(fileDB);
+
+        assertEquals("invalid_completed_size", assertThrows(UploadException.class, () -> service.complete(ID, null)).getErrorCode());
+        verify(files, never()).finalizeFileUpload(fileDB, null);
+        verify(repo, never()).bindFileId(ID, "file-1");
     }
 
     @Test

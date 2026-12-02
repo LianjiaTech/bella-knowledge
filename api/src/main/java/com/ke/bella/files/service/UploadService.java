@@ -244,24 +244,12 @@ public class UploadService {
     private void tryAutoComplete(FileUploadDB session) {
         List<StoragePart> parts;
         List<StoragePart> uploadedParts = listStorageParts(session);
-        if(uploadedParts.size() != session.getExpectedParts()) {
-            return;
-        }
         try {
             parts = validateParts(session, uploadedParts, null);
         } catch (UploadException invalidParts) {
             return;
         }
-        if(!matchesCompletionMetadata(session, parts)) {
-            return;
-        }
         withFileLock(session, () -> completeLocked(loadSession(session.getUploadId()), null, parts));
-    }
-
-    private boolean matchesCompletionMetadata(FileUploadDB session, List<StoragePart> parts) {
-        return parts != null && session.getExpectedParts() != null && parts.size() == session.getExpectedParts()
-                && parts.stream().allMatch(part -> StringUtils.isNotEmpty(normalizeEtag(part.getEtag())))
-                && parts.stream().mapToLong(StoragePart::getSize).sum() == session.getExpectedBytes();
     }
 
     public Upload get(String uploadId) {
@@ -299,6 +287,12 @@ public class UploadService {
         }
         FileDB existingById = getFileIfPresent(current.getFileId());
         if(existingById != null) {
+            if(current.getExpectedBytes() != null) {
+                if(!current.getExpectedBytes().equals(existingById.getBytes())) {
+                    throw conflict("invalid_completed_size", "existing file size does not match total_bytes");
+                }
+                completedObjectBytes(current);
+            }
             return finalizeFileUpload(current, existingById);
         }
         if(fileService.exists(current.getSpaceCode(), current.getAncestorId(), current.getFilename())) {
@@ -306,6 +300,7 @@ public class UploadService {
         }
         boolean objectExists = storageService.objectExists(current.getBucket(), current.getPath());
         List<StoragePart> parts = objectExists ? null : (autoParts != null ? autoParts : validateParts(current, listStorageParts(current), op));
+        Long finalBytes = objectExists ? completedObjectBytes(current) : null;
         if("PENDING".equals(current.getStatus())) {
             boolean started;
             if(autoParts != null) {
@@ -319,13 +314,25 @@ public class UploadService {
         }
         if(!objectExists) {
             completeStorageUpload(current, parts);
+            finalBytes = completedObjectBytes(current);
         }
-        long finalBytes = isDeclared(current) ? current.getDeclaredBytes() : storageService.objectSize(current.getBucket(), current.getPath());
         FileService.FileUploadContext fileContext = fileService.createFileWithId(current.getSpaceCode(), current.getFileId(), current.getBucket(),
                 current.getPath(), current.getFilename(), finalBytes, current.getPurpose(), current.getMetadata(), current.getMimeType(),
                 current.getType(), current.getExtension(), emptyToNull(current.getAncestorId()), current.getDescription(),
                 jsonList(current.getCities()), jsonList(current.getTags()));
         return finalizeFileUpload(current, fileContext.getFileDB());
+    }
+
+    private long completedObjectBytes(FileUploadDB session) {
+        Long expectedBytes = session.getExpectedBytes();
+        if(expectedBytes == null && isDeclared(session)) {
+            return session.getDeclaredBytes();
+        }
+        long actualBytes = storageService.objectSize(session.getBucket(), session.getPath());
+        if(expectedBytes != null && actualBytes != expectedBytes) {
+            throw conflict("invalid_completed_size", "completed object size does not match total_bytes");
+        }
+        return actualBytes;
     }
 
     private List<StoragePart> listStorageParts(FileUploadDB session) {
@@ -393,6 +400,10 @@ public class UploadService {
 
     private List<StoragePart> validateParts(FileUploadDB session, List<StoragePart> parts, CompleteUploadOp op) {
         List<StoragePart> sorted = new ArrayList<>(parts == null ? Collections.emptyList() : parts);
+        Integer expectedParts = session.getExpectedParts();
+        if(expectedParts != null && sorted.size() != expectedParts) {
+            throw badRequest("invalid_parts", "uploaded part count " + sorted.size() + " does not match total_parts " + expectedParts);
+        }
         sorted.sort(Comparator.comparingInt(StoragePart::getPartNumber));
         long total = 0;
         for (int index = 0; index < sorted.size(); index++) {
@@ -406,7 +417,14 @@ public class UploadService {
                 throw badRequest("invalid_parts",
                         "part " + part.getPartNumber() + " size " + part.getSize() + " is below the minimum of " + PART_SIZE_MIN);
             }
+            if(expectedParts != null && StringUtils.isEmpty(normalizeEtag(part.getEtag()))) {
+                throw badRequest("invalid_parts", "missing ETag for part_number " + expected);
+            }
             total += part.getSize();
+        }
+        Long expectedBytes = session.getExpectedBytes();
+        if(expectedBytes != null && total != expectedBytes) {
+            throw badRequest("invalid_parts", "uploaded bytes " + total + " does not match total_bytes " + expectedBytes);
         }
         if(isDeclared(session)) {
             if(total != session.getDeclaredBytes()) {
