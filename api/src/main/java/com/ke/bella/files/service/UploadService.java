@@ -167,7 +167,7 @@ public class UploadService {
 
     public void tryComplete(String uploadId) {
         FileUploadDB session = loadSession(uploadId);
-        if(session.getExpectedParts() == null) {
+        if(!"PENDING".equals(session.getStatus()) || session.getExpectedParts() == null) {
             return;
         }
         try {

@@ -49,13 +49,14 @@ public class UploadController {
         if(op.isLastPart()) {
             uploadService.recordCompletionMetadata(session, totalParts, totalBytes);
         }
+        UploadPart part;
         try (InputStream input = data.getInputStream()) {
-            UploadPart part = uploadService.uploadPart(uploadId, partNumber, op.getContentLength(), input);
-            if(autoComplete) {
-                uploadService.tryComplete(uploadId);
-            }
-            return part;
+            part = uploadService.uploadPart(uploadId, partNumber, op.getContentLength(), input);
         }
+        if(autoComplete) {
+            uploadService.tryComplete(uploadId);
+        }
+        return part;
     }
 
     @GetMapping("/{upload_id}")

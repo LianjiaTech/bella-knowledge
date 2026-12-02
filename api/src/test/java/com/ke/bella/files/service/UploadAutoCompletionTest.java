@@ -1,6 +1,7 @@
 package com.ke.bella.files.service;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertThrows;
@@ -16,6 +17,7 @@ import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
@@ -25,8 +27,8 @@ import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
-import java.util.TreeMap;
-import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ConcurrentSkipListMap;
+import java.util.concurrent.CyclicBarrier;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
@@ -69,7 +71,7 @@ public class UploadAutoCompletionTest {
     private final FileUploadDB row = new FileUploadDB();
     private final FileDB fileDB = new FileDB();
     private final OpenAIFile file = OpenAIFile.builder().id("file-1").bytes(11L).build();
-    private final TreeMap<Integer, StoragePart> uploadedParts = new TreeMap<>();
+    private final ConcurrentSkipListMap<Integer, StoragePart> uploadedParts = new ConcurrentSkipListMap<>();
 
     @Before
     public void setup() throws Exception {
@@ -77,7 +79,11 @@ public class UploadAutoCompletionTest {
         ReflectionTestUtils.setField(controller, "uploadService", service);
         FileUniquenessLock fileLock = mock(FileUniquenessLock.class);
         when(fileLock.executeWithLock(anyString(), anyString(), anyString(), anyLong(), any()))
-                .thenAnswer(call -> ((Supplier<?>) call.getArgument(4)).get());
+                .thenAnswer(call -> {
+                    synchronized (fileLock) {
+                        return ((Supplier<?>) call.getArgument(4)).get();
+                    }
+                });
         BucketConfig buckets = new BucketConfig();
         buckets.setPrivateBucket("bucket");
         ReflectionTestUtils.setField(service, "fileUploadRepo", repo);
@@ -364,31 +370,30 @@ public class UploadAutoCompletionTest {
 
     @Test
     public void concurrentLastPartRetriesMergeAndBindOnce() throws Exception {
-        CountDownLatch start = new CountDownLatch(1);
+        CyclicBarrier writes = new CyclicBarrier(2);
+        doAnswer(call -> {
+            uploadedParts.put(1, new StoragePart(1, 11L, "etag-1"));
+            writes.await(5, TimeUnit.SECONDS);
+            return "etag-1";
+        }).when(storage).uploadPart(eq("bucket"), eq("target"), eq("multipart"), eq(1), any(), eq(11L));
         ExecutorService workers = Executors.newFixedThreadPool(2);
         try {
-            Future<String> first = workers.submit(() -> concurrentLastPart(start));
-            Future<String> second = workers.submit(() -> concurrentLastPart(start));
-            start.countDown();
-            String firstResult = first.get(5, TimeUnit.SECONDS);
-            String secondResult = second.get(5, TimeUnit.SECONDS);
-            assertEquals("ok", firstResult);
-            assertEquals("ok", secondResult);
+            Future<UploadPart> first = workers.submit(this::concurrentLastPart);
+            Future<UploadPart> second = workers.submit(this::concurrentLastPart);
+            assertNotNull(first.get(5, TimeUnit.SECONDS));
+            assertNotNull(second.get(5, TimeUnit.SECONDS));
         } finally {
             workers.shutdownNow();
         }
+        verify(storage, times(2)).uploadPart(eq("bucket"), eq("target"), eq("multipart"), eq(1), any(), eq(11L));
         verify(storage).completeMultipartUpload(eq("bucket"), eq("target"), eq("multipart"), anyList());
         verify(repo).bindFileId(ID, "file-1");
     }
 
-    private String concurrentLastPart(CountDownLatch start) throws InterruptedException {
+    private UploadPart concurrentLastPart() {
         setOperator();
         try {
-            start.await();
-            last(1, 11L, 11L);
-            return "ok";
-        } catch (UploadException exception) {
-            return exception.getErrorCode();
+            return last(1, 11L, 11L);
         } finally {
             BellaContext.clearAll();
         }
