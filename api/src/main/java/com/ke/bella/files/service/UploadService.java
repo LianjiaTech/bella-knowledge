@@ -137,20 +137,22 @@ public class UploadService {
         }
     }
 
-    public UploadPart uploadPart(String uploadId, UploadPartOp op, InputStream inputStream) {
+    public void validatePartRequest(String uploadId, UploadPartOp op) {
         FileUploadDB session = loadSession(uploadId);
         boolean autoComplete = Boolean.TRUE.equals(session.getAutoComplete());
         op.validate(autoComplete, isDeclared(session) ? session.getDeclaredBytes() : null, maxBytes);
-        requirePending(session);
-        return storePart(session, op, inputStream);
     }
 
-    public void recordCompletionMetadata(String uploadId, UploadPartOp op) {
+    public UploadPart uploadPart(String uploadId, int partNumber, long size, InputStream inputStream) {
         FileUploadDB session = loadSession(uploadId);
-        op.validate(Boolean.TRUE.equals(session.getAutoComplete()), isDeclared(session) ? session.getDeclaredBytes() : null, maxBytes);
-        Integer parts = op.getTotalParts();
-        Long bytes = op.getTotalBytes();
-        validateCompletionMetadata(session, parts, bytes);
+        requirePending(session);
+        String etag = storageService.uploadPart(session.getBucket(), session.getPath(), session.getStorageUploadId(), partNumber,
+                inputStream, size);
+        return toUploadPart(uploadId, partNumber, size, etag, LocalDateTime.now());
+    }
+
+    public void recordCompletionMetadata(String uploadId, int parts, long bytes) {
+        FileUploadDB session = loadSession(uploadId);
         requireMatchingMetadata(session, parts, bytes);
         requirePending(session);
         if(session.getExpectedParts() != null) {
@@ -184,32 +186,11 @@ public class UploadService {
         }
     }
 
-    private void validateCompletionMetadata(FileUploadDB session, Integer parts, Long bytes) {
-        if(!Boolean.TRUE.equals(session.getAutoComplete())) {
-            throw badRequest("auto_complete_disabled", "automatic completion parameters require auto_complete");
-        }
-        if(parts == null || parts < 1 || parts > UploadPartOp.MAX_PARTS) {
-            throw badRequest("invalid_completion_metadata", "total_parts must be between 1 and " + UploadPartOp.MAX_PARTS);
-        }
-        if(bytes == null || bytes <= 0 || bytes > maxBytes) {
-            throw badRequest("invalid_completion_metadata", "total_bytes must be between 1 and " + maxBytes);
-        }
-        if(isDeclared(session) && !Objects.equals(bytes, session.getDeclaredBytes())) {
-            throw badRequest("invalid_completion_metadata", "total_bytes must match the bytes declared when creating the upload");
-        }
-    }
-
     private void requireMatchingMetadata(FileUploadDB session, int parts, long bytes) {
         if(session.getExpectedParts() != null
                 && (!Objects.equals(session.getExpectedParts(), parts) || !Objects.equals(session.getExpectedBytes(), bytes))) {
             throw conflict("completion_metadata_conflict", "total_parts and total_bytes differ from the previously submitted values");
         }
-    }
-
-    private UploadPart storePart(FileUploadDB session, UploadPartOp op, InputStream inputStream) {
-        String etag = storageService.uploadPart(session.getBucket(), session.getPath(), session.getStorageUploadId(), op.getPartNumber(),
-                inputStream, op.getContentLength());
-        return toUploadPart(session.getUploadId(), op.getPartNumber(), op.getContentLength(), etag, LocalDateTime.now());
     }
 
     private UploadPart toUploadPart(String uploadId, int partNumber, long size, String etag, LocalDateTime timestamp) {

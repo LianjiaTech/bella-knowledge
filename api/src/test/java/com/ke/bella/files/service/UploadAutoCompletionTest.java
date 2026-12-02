@@ -21,6 +21,8 @@ import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 import java.io.ByteArrayInputStream;
+import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.TreeMap;
@@ -35,7 +37,9 @@ import org.junit.After;
 import org.junit.Before;
 import org.junit.Test;
 import org.springframework.test.util.ReflectionTestUtils;
+import org.springframework.web.multipart.MultipartFile;
 
+import com.ke.bella.files.api.UploadController;
 import com.ke.bella.files.configuration.BucketConfig;
 import com.ke.bella.files.db.repo.FileUploadRepo;
 import com.ke.bella.files.db.tables.pojos.FileDB;
@@ -58,6 +62,7 @@ public class UploadAutoCompletionTest {
     private static final long MAX = 4 * MIN;
 
     private final UploadService service = new UploadService();
+    private final UploadController controller = new UploadController();
     private final FileUploadRepo repo = mock(FileUploadRepo.class);
     private final StorageService storage = mock(StorageService.class);
     private final FileService files = mock(FileService.class);
@@ -69,6 +74,7 @@ public class UploadAutoCompletionTest {
     @Before
     public void setup() throws Exception {
         setOperator();
+        ReflectionTestUtils.setField(controller, "uploadService", service);
         FileUniquenessLock fileLock = mock(FileUniquenessLock.class);
         when(fileLock.executeWithLock(anyString(), anyString(), anyString(), anyLong(), any()))
                 .thenAnswer(call -> ((Supplier<?>) call.getArgument(4)).get());
@@ -173,7 +179,7 @@ public class UploadAutoCompletionTest {
         row.setAutoComplete(false);
         assertEquals("auto_complete_disabled", assertThrows(UploadException.class, () -> last(1, 11L, 11L)).getErrorCode());
         assertEquals("auto_complete_disabled", assertThrows(UploadException.class,
-                () -> service.uploadPart(ID, new UploadPartOp(1, 11L, false, null, null), stream())).getErrorCode());
+                () -> upload(1, 11L, false, null, null)).getErrorCode());
         send(1, 11L);
         verify(storage, never()).listParts(anyString(), anyString(), anyString());
         assertEquals("pending", service.get(ID).getStatus());
@@ -199,10 +205,8 @@ public class UploadAutoCompletionTest {
 
     @Test
     public void invalidLastPartDoesNotPersistCompletionMetadata() {
-        UploadPartOp op = new UploadPartOp(1, 11L, true, 2, 11L);
-
         assertEquals("invalid_completion_metadata",
-                assertThrows(UploadException.class, () -> service.recordCompletionMetadata(ID, op)).getErrorCode());
+                assertThrows(UploadException.class, () -> upload(1, 11L, true, 2, 11L)).getErrorCode());
         verify(repo, never()).recordCompletionMetadata(anyString(), anyInt(), anyLong());
         assertNull(row.getExpectedParts());
         assertNull(row.getExpectedBytes());
@@ -399,21 +403,18 @@ public class UploadAutoCompletionTest {
     }
 
     private UploadPart upload(int number, long size, Boolean last, Integer parts, Long bytes) {
-        UploadPartOp op = new UploadPartOp(number, size, last, parts, bytes);
-        if(op.isLastPart()) {
-            service.recordCompletionMetadata(ID, op);
+        MultipartFile data = mock(MultipartFile.class);
+        when(data.getSize()).thenReturn(size);
+        try {
+            when(data.getInputStream()).thenReturn(new ByteArrayInputStream(new byte[0]));
+            return controller.uploadPart(ID, data, number, last, parts, bytes);
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
         }
-        UploadPart part = service.uploadPart(ID, op, stream());
-        service.tryComplete(ID);
-        return part;
     }
 
     private void assertRejected(int number, boolean last, Integer parts, Long bytes) {
         assertEquals(400, assertThrows(UploadException.class,
-                () -> service.uploadPart(ID, new UploadPartOp(number, 11L, last, parts, bytes), stream())).getHttpStatus());
-    }
-
-    private ByteArrayInputStream stream() {
-        return new ByteArrayInputStream(new byte[0]);
+                () -> upload(number, 11L, last, parts, bytes)).getHttpStatus());
     }
 }
