@@ -18,6 +18,7 @@ import com.ke.bella.files.protocol.OpenapiListResponse;
 import com.ke.bella.files.protocol.Upload;
 import com.ke.bella.files.protocol.UploadOps.CompleteUploadOp;
 import com.ke.bella.files.protocol.UploadOps.CreateUploadOp;
+import com.ke.bella.files.protocol.UploadOps.UploadPartOp;
 import com.ke.bella.files.protocol.UploadPart;
 import com.ke.bella.files.service.UploadService;
 
@@ -40,8 +41,9 @@ public class UploadController {
             @RequestParam(value = "is_last", required = false) Boolean isLast,
             @RequestParam(value = "total_parts", required = false) Integer totalParts,
             @RequestParam(value = "total_bytes", required = false) Long totalBytes) throws IOException {
+        UploadPartOp op = new UploadPartOp(partNumber, data.getSize(), isLast, totalParts, totalBytes);
         try (InputStream input = data.getInputStream()) {
-            return uploadService.uploadPart(uploadId, partNumber, input, data.getSize(), isLast, totalParts, totalBytes);
+            return uploadService.uploadPart(uploadId, op, input);
         }
     }
 

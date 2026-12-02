@@ -35,6 +35,7 @@ import com.ke.bella.files.protocol.Upload;
 import com.ke.bella.files.protocol.UploadException;
 import com.ke.bella.files.protocol.UploadOps.CompleteUploadOp;
 import com.ke.bella.files.protocol.UploadOps.CreateUploadOp;
+import com.ke.bella.files.protocol.UploadOps.UploadPartOp;
 import com.ke.bella.files.protocol.UploadPart;
 import com.ke.bella.files.service.lock.DistributedLock;
 import com.ke.bella.files.service.lock.DistributedLock.LockUnavailableException;
@@ -52,8 +53,6 @@ import lombok.extern.slf4j.Slf4j;
 @Service
 public class UploadService {
     public static final long PART_SIZE_MIN = 5L * 1024 * 1024;
-    public static final long PART_SIZE_MAX = 5L * 1024 * 1024 * 1024;
-    public static final int MAX_PARTS = 10000;
     // declared_bytes 列非空，未声明大小的会话用 -1 占位
     public static final long UNDECLARED_BYTES = -1L;
     private static final long FILE_LOCK_TIMEOUT_MS = 10000L;
@@ -144,28 +143,24 @@ public class UploadService {
         }
     }
 
-    public UploadPart uploadPart(String uploadId, int partNumber, InputStream inputStream, long contentLength) {
-        return uploadPart(uploadId, partNumber, inputStream, contentLength, null, null, null);
-    }
-
-    public UploadPart uploadPart(String uploadId, int partNumber, InputStream inputStream, long contentLength,
-            Boolean isLast, Integer totalParts, Long totalBytes) {
+    public UploadPart uploadPart(String uploadId, UploadPartOp op, InputStream inputStream) {
         FileUploadDB session = loadSession(uploadId);
-        validatePartRequest(session, partNumber, contentLength, isLast, totalParts, totalBytes);
-        if(!Boolean.TRUE.equals(session.getAutoComplete())) {
+        boolean autoComplete = Boolean.TRUE.equals(session.getAutoComplete());
+        op.validate(autoComplete, isDeclared(session) ? session.getDeclaredBytes() : null, maxBytes);
+        if(!autoComplete) {
             requirePending(session);
-            return storePart(session, partNumber, inputStream, contentLength);
+            return storePart(session, op, inputStream);
         }
         return withUploadLock(uploadId, () -> {
             FileUploadDB current = loadSession(uploadId);
-            boolean last = Boolean.TRUE.equals(isLast);
+            boolean last = op.isLastPart();
             if(last) {
-                requireMatchingMetadata(current, totalParts, totalBytes);
+                requireMatchingMetadata(current, op.getTotalParts(), op.getTotalBytes());
             }
             requirePending(current);
-            UploadPart part = storePart(current, partNumber, inputStream, contentLength);
+            UploadPart part = storePart(current, op, inputStream);
             if(last) {
-                current = recordCompletionMetadata(current, totalParts, totalBytes);
+                current = recordCompletionMetadata(current, op.getTotalParts(), op.getTotalBytes());
             }
             if(current.getExpectedParts() != null) {
                 try {
@@ -176,34 +171,6 @@ public class UploadService {
             }
             return part;
         });
-    }
-
-    private void validatePartRequest(FileUploadDB session, int partNumber, long contentLength,
-            Boolean isLast, Integer totalParts, Long totalBytes) {
-        if(partNumber < 1 || partNumber > MAX_PARTS) {
-            throw badRequest("invalid_part_number", "part_number must be between 1 and " + MAX_PARTS);
-        }
-        if(contentLength <= 0 || contentLength > PART_SIZE_MAX) {
-            throw badRequest("invalid_part_size", "part size must be between 1 and " + PART_SIZE_MAX);
-        }
-        if(!Boolean.TRUE.equals(session.getAutoComplete()) && (isLast != null || totalParts != null || totalBytes != null)) {
-            throw badRequest("auto_complete_disabled", "automatic completion parameters require auto_complete");
-        }
-        if(!Boolean.TRUE.equals(isLast)) {
-            if(totalParts != null || totalBytes != null) {
-                throw badRequest("invalid_completion_metadata", "total_parts and total_bytes require is_last=true");
-            }
-            return;
-        }
-        if(totalParts == null || totalParts < 1 || totalParts > MAX_PARTS || partNumber != totalParts) {
-            throw badRequest("invalid_completion_metadata", "total_parts must equal part_number and be between 1 and " + MAX_PARTS);
-        }
-        if(totalBytes == null || totalBytes <= 0 || totalBytes > maxBytes) {
-            throw badRequest("invalid_completion_metadata", "total_bytes must be between 1 and " + maxBytes);
-        }
-        if(isDeclared(session) && !Objects.equals(totalBytes, session.getDeclaredBytes())) {
-            throw badRequest("invalid_completion_metadata", "total_bytes must match the bytes declared when creating the upload");
-        }
     }
 
     private void requireMatchingMetadata(FileUploadDB session, int parts, long bytes) {
@@ -232,10 +199,10 @@ public class UploadService {
         return current;
     }
 
-    private UploadPart storePart(FileUploadDB session, int partNumber, InputStream inputStream, long contentLength) {
-        String etag = storageService.uploadPart(session.getBucket(), session.getPath(), session.getStorageUploadId(), partNumber,
-                inputStream, contentLength);
-        return toUploadPart(session.getUploadId(), partNumber, contentLength, etag, LocalDateTime.now());
+    private UploadPart storePart(FileUploadDB session, UploadPartOp op, InputStream inputStream) {
+        String etag = storageService.uploadPart(session.getBucket(), session.getPath(), session.getStorageUploadId(), op.getPartNumber(),
+                inputStream, op.getContentLength());
+        return toUploadPart(session.getUploadId(), op.getPartNumber(), op.getContentLength(), etag, LocalDateTime.now());
     }
 
     private UploadPart toUploadPart(String uploadId, int partNumber, long size, String etag, LocalDateTime timestamp) {
@@ -514,7 +481,7 @@ public class UploadService {
         return Upload.builder().id(session.getUploadId()).filename(session.getFilename()).purpose(session.getPurpose())
                 .bytes(bytes).status(session.getStatus().toLowerCase(Locale.ROOT))
                 .createdAt(epochSeconds(session.getCtime())).expiresAt(epochSeconds(session.getExpiresAt())).file(file)
-                .partSizeMin(PART_SIZE_MIN).partSizeMax(PART_SIZE_MAX).maxParts(MAX_PARTS).build();
+                .partSizeMin(PART_SIZE_MIN).partSizeMax(UploadPartOp.PART_SIZE_MAX).maxParts(UploadPartOp.MAX_PARTS).build();
     }
 
     private long epochSeconds(LocalDateTime value) {

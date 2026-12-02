@@ -43,6 +43,7 @@ import com.ke.bella.files.db.tables.pojos.FileUploadDB;
 import com.ke.bella.files.protocol.OpenAIFile;
 import com.ke.bella.files.protocol.UploadException;
 import com.ke.bella.files.protocol.UploadOps.CreateUploadOp;
+import com.ke.bella.files.protocol.UploadOps.UploadPartOp;
 import com.ke.bella.files.protocol.UploadPart;
 import com.ke.bella.files.service.lock.DistributedLock;
 import com.ke.bella.files.service.lock.DistributedLock.LockUnavailableException;
@@ -181,7 +182,7 @@ public class UploadAutoCompletionTest {
         row.setAutoComplete(false);
         assertEquals("auto_complete_disabled", assertThrows(UploadException.class, () -> last(1, 11L, 11L)).getErrorCode());
         assertEquals("auto_complete_disabled", assertThrows(UploadException.class,
-                () -> service.uploadPart(ID, 1, stream(), 11L, false, null, null)).getErrorCode());
+                () -> service.uploadPart(ID, new UploadPartOp(1, 11L, false, null, null), stream())).getErrorCode());
         send(1, 11L);
         verify(storage, never()).listParts(anyString(), anyString(), anyString());
         assertEquals("pending", service.get(ID).getStatus());
@@ -194,7 +195,7 @@ public class UploadAutoCompletionTest {
         assertRejected(1, true, null, 11L);
         assertRejected(1, true, 1, null);
         assertRejected(1, true, 2, 11L);
-        assertRejected(1, true, UploadService.MAX_PARTS + 1, 11L);
+        assertRejected(1, true, UploadPartOp.MAX_PARTS + 1, 11L);
         assertRejected(1, true, 1, 0L);
         assertRejected(1, true, 1, MAX + 1);
         assertRejected(1, false, 1, 11L);
@@ -399,16 +400,16 @@ public class UploadAutoCompletionTest {
     }
 
     private UploadPart last(int number, long size, long bytes) {
-        return service.uploadPart(ID, number, stream(), size, true, number, bytes);
+        return service.uploadPart(ID, new UploadPartOp(number, size, true, number, bytes), stream());
     }
 
     private UploadPart send(int number, long size) {
-        return service.uploadPart(ID, number, stream(), size);
+        return service.uploadPart(ID, new UploadPartOp(number, size, null, null, null), stream());
     }
 
     private void assertRejected(int number, boolean last, Integer parts, Long bytes) {
         assertEquals(400, assertThrows(UploadException.class,
-                () -> service.uploadPart(ID, number, stream(), 11L, last, parts, bytes)).getHttpStatus());
+                () -> service.uploadPart(ID, new UploadPartOp(number, 11L, last, parts, bytes), stream())).getHttpStatus());
     }
 
     private ByteArrayInputStream stream() {
