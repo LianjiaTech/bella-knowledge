@@ -158,13 +158,6 @@ public class UploadService {
             boolean last = Boolean.TRUE.equals(isLast);
             if(last) {
                 requireMatchingMetadata(current, totalParts, totalBytes);
-                if(("COMPLETED".equals(current.getStatus()) || "COMPLETING".equals(current.getStatus()))
-                        && current.getLastPartEtag() != null) {
-                    if(!Objects.equals(current.getLastPartSize(), contentLength)) {
-                        throw conflict("last_part_conflict", "last part size does not match the accepted part");
-                    }
-                    return toUploadPart(uploadId, partNumber, current.getLastPartSize(), current.getLastPartEtag(), current.getMtime());
-                }
             }
             requirePending(current);
             UploadPart part = storePart(current, partNumber, inputStream, contentLength);
@@ -315,11 +308,8 @@ public class UploadService {
         List<StoragePart> parts = objectExists ? null : (autoParts != null ? autoParts : validateParts(current, listStorageParts(current), op));
         if("PENDING".equals(current.getStatus())) {
             boolean started;
-            if(matchesCompletionMetadata(current, parts)) {
-                StoragePart last = parts.get(parts.size() - 1);
-                started = fileUploadRepo.startAutoCompletion(uploadId, current.getExpectedParts(), current.getExpectedBytes(),
-                        normalizeEtag(last.getEtag()), last.getSize());
-                current.setLastPartEtag(normalizeEtag(last.getEtag()));
+            if(autoParts != null) {
+                started = fileUploadRepo.startAutoCompletion(uploadId, current.getExpectedParts(), current.getExpectedBytes());
             } else {
                 started = fileUploadRepo.casStatus(uploadId, "PENDING", "COMPLETING");
             }
@@ -330,11 +320,7 @@ public class UploadService {
         if(!objectExists) {
             completeStorageUpload(current, parts);
         }
-        long finalBytes = isDeclared(current) && current.getLastPartEtag() == null ? current.getDeclaredBytes()
-                : storageService.objectSize(current.getBucket(), current.getPath());
-        if(current.getLastPartEtag() != null && finalBytes != current.getExpectedBytes()) {
-            throw conflict("invalid_completed_size", "completed object size does not match total_bytes");
-        }
+        long finalBytes = isDeclared(current) ? current.getDeclaredBytes() : storageService.objectSize(current.getBucket(), current.getPath());
         FileService.FileUploadContext fileContext = fileService.createFileWithId(current.getSpaceCode(), current.getFileId(), current.getBucket(),
                 current.getPath(), current.getFilename(), finalBytes, current.getPurpose(), current.getMetadata(), current.getMimeType(),
                 current.getType(), current.getExtension(), emptyToNull(current.getAncestorId()), current.getDescription(),

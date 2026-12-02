@@ -45,8 +45,6 @@ public class FileUploadDB implements Serializable {
     private Boolean       autoComplete;
     private Integer       expectedParts;
     private Long          expectedBytes;
-    private String        lastPartEtag;
-    private Long          lastPartSize;
 
     public FileUploadDB() {}
 
@@ -80,8 +78,6 @@ public class FileUploadDB implements Serializable {
         this.autoComplete = value.autoComplete;
         this.expectedParts = value.expectedParts;
         this.expectedBytes = value.expectedBytes;
-        this.lastPartEtag = value.lastPartEtag;
-        this.lastPartSize = value.lastPartSize;
     }
 
     public FileUploadDB(
@@ -113,9 +109,7 @@ public class FileUploadDB implements Serializable {
         LocalDateTime mtime,
         Boolean       autoComplete,
         Integer       expectedParts,
-        Long          expectedBytes,
-        String        lastPartEtag,
-        Long          lastPartSize
+        Long          expectedBytes
     ) {
         this.id = id;
         this.uploadId = uploadId;
@@ -146,8 +140,6 @@ public class FileUploadDB implements Serializable {
         this.autoComplete = autoComplete;
         this.expectedParts = expectedParts;
         this.expectedBytes = expectedBytes;
-        this.lastPartEtag = lastPartEtag;
-        this.lastPartSize = lastPartSize;
     }
 
     /**
@@ -556,34 +548,6 @@ public class FileUploadDB implements Serializable {
         this.expectedBytes = expectedBytes;
     }
 
-    /**
-     * Getter for <code>file_upload.last_part_etag</code>. 完成时最后一片ETag
-     */
-    public String getLastPartEtag() {
-        return this.lastPartEtag;
-    }
-
-    /**
-     * Setter for <code>file_upload.last_part_etag</code>. 完成时最后一片ETag
-     */
-    public void setLastPartEtag(String lastPartEtag) {
-        this.lastPartEtag = lastPartEtag;
-    }
-
-    /**
-     * Getter for <code>file_upload.last_part_size</code>. 完成时最后一片大小
-     */
-    public Long getLastPartSize() {
-        return this.lastPartSize;
-    }
-
-    /**
-     * Setter for <code>file_upload.last_part_size</code>. 完成时最后一片大小
-     */
-    public void setLastPartSize(Long lastPartSize) {
-        this.lastPartSize = lastPartSize;
-    }
-
     @Override
     public String toString() {
         StringBuilder sb = new StringBuilder("FileUploadDB (");
@@ -617,8 +581,6 @@ public class FileUploadDB implements Serializable {
         sb.append(", ").append(autoComplete);
         sb.append(", ").append(expectedParts);
         sb.append(", ").append(expectedBytes);
-        sb.append(", ").append(lastPartEtag);
-        sb.append(", ").append(lastPartSize);
 
         sb.append(")");
         return sb.toString();

@@ -204,16 +204,6 @@ public class FileUpload extends TableImpl<FileUploadRecord> {
     public final TableField<FileUploadRecord, Long> EXPECTED_BYTES = createField(DSL.name("expected_bytes"), SQLDataType.BIGINT, this, "预期总大小");
 
     /**
-     * The column <code>file_upload.last_part_etag</code>. 完成时最后一片ETag
-     */
-    public final TableField<FileUploadRecord, String> LAST_PART_ETAG = createField(DSL.name("last_part_etag"), SQLDataType.VARCHAR(256), this, "完成时最后一片ETag");
-
-    /**
-     * The column <code>file_upload.last_part_size</code>. 完成时最后一片大小
-     */
-    public final TableField<FileUploadRecord, Long> LAST_PART_SIZE = createField(DSL.name("last_part_size"), SQLDataType.BIGINT, this, "完成时最后一片大小");
-
-    /**
      * Create an aliased <code>file_upload</code> table reference
      */
     public FileUpload(String alias) {

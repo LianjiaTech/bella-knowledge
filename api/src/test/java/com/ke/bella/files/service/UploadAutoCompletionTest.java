@@ -114,12 +114,10 @@ public class UploadAutoCompletionTest {
             row.setExpectedBytes(call.getArgument(2));
             return true;
         });
-        when(repo.startAutoCompletion(eq(ID), anyInt(), anyLong(), anyString(), anyLong())).thenAnswer(call -> {
+        when(repo.startAutoCompletion(eq(ID), anyInt(), anyLong())).thenAnswer(call -> {
             synchronized (row) {
                 assertEquals("PENDING", row.getStatus());
                 row.setStatus("COMPLETING");
-                row.setLastPartEtag(call.getArgument(3));
-                row.setLastPartSize(call.getArgument(4));
                 return true;
             }
         });
@@ -206,12 +204,12 @@ public class UploadAutoCompletionTest {
     }
 
     @Test
-    public void automaticallyCompletesAndReturnsStoredLastPartOnRetry() {
-        UploadPart part = last(1, 11L, 11L);
+    public void automaticallyCompletesAndRejectsPartRetryAfterCompletion() {
+        last(1, 11L, 11L);
         assertSame(file, service.get(ID).getFile());
         assertEquals("completed", service.get(ID).getStatus());
         assertSame(file, service.complete(ID, null).getFile());
-        assertEquals(part.getId(), last(1, 11L, 11L).getId());
+        assertEquals("upload_state_conflict", assertThrows(UploadException.class, () -> last(1, 11L, 11L)).getErrorCode());
         assertEquals("completion_metadata_conflict", assertThrows(UploadException.class, () -> last(1, 11L, 12L)).getErrorCode());
         verify(storage).uploadPart(eq("bucket"), eq("target"), eq("multipart"), eq(1), any(), eq(11L));
         verify(storage).completeMultipartUpload(eq("bucket"), eq("target"), eq("multipart"), anyList());
@@ -280,7 +278,7 @@ public class UploadAutoCompletionTest {
         assertEquals("upload_state_conflict", assertThrows(UploadException.class, () -> service.cancel(ID)).getErrorCode());
         row.setExpiresAt(LocalDateTime.now().minusSeconds(1));
         assertEquals("completed", service.complete(ID, null).getStatus());
-        verify(repo).startAutoCompletion(ID, 1, 11L, "etag-1-11", 11L);
+        verify(repo).startAutoCompletion(ID, 1, 11L);
         verify(repo).bindFileId(ID, "file-1");
     }
 
@@ -313,10 +311,13 @@ public class UploadAutoCompletionTest {
         CountDownLatch start = new CountDownLatch(1);
         ExecutorService workers = Executors.newFixedThreadPool(2);
         try {
-            Future<UploadPart> first = workers.submit(() -> concurrentLastPart(start));
-            Future<UploadPart> second = workers.submit(() -> concurrentLastPart(start));
+            Future<String> first = workers.submit(() -> concurrentLastPart(start));
+            Future<String> second = workers.submit(() -> concurrentLastPart(start));
             start.countDown();
-            assertEquals(first.get(5, TimeUnit.SECONDS).getId(), second.get(5, TimeUnit.SECONDS).getId());
+            String firstResult = first.get(5, TimeUnit.SECONDS);
+            String secondResult = second.get(5, TimeUnit.SECONDS);
+            assertEquals("ok", firstResult.equals("ok") ? firstResult : secondResult);
+            assertEquals("upload_state_conflict", firstResult.equals("ok") ? secondResult : firstResult);
         } finally {
             workers.shutdownNow();
         }
@@ -324,11 +325,14 @@ public class UploadAutoCompletionTest {
         verify(repo).bindFileId(ID, "file-1");
     }
 
-    private UploadPart concurrentLastPart(CountDownLatch start) throws InterruptedException {
+    private String concurrentLastPart(CountDownLatch start) throws InterruptedException {
         setOperator();
         try {
             start.await();
-            return last(1, 11L, 11L);
+            last(1, 11L, 11L);
+            return "ok";
+        } catch (UploadException exception) {
+            return exception.getErrorCode();
         } finally {
             BellaContext.clearAll();
         }

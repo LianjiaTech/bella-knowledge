@@ -62,10 +62,9 @@ public class FileUploadRepo implements BaseRepo {
                         .and(FILE_UPLOAD.EXPECTED_PARTS.isNull()).and(FILE_UPLOAD.EXPECTED_BYTES.isNull())).execute() == 1;
     }
 
-    public boolean startAutoCompletion(String uploadId, int parts, long bytes, String lastEtag, long lastSize) {
+    public boolean startAutoCompletion(String uploadId, int parts, long bytes) {
         LocalDateTime now = LocalDateTime.now();
-        return db.update(FILE_UPLOAD).set(FILE_UPLOAD.STATUS, "COMPLETING").set(FILE_UPLOAD.LAST_PART_ETAG, lastEtag)
-                .set(FILE_UPLOAD.LAST_PART_SIZE, lastSize).set(FILE_UPLOAD.MTIME, now)
+        return db.update(FILE_UPLOAD).set(FILE_UPLOAD.STATUS, "COMPLETING").set(FILE_UPLOAD.MTIME, now)
                 .where(FILE_UPLOAD.UPLOAD_ID.eq(uploadId).and(FILE_UPLOAD.AUTO_COMPLETE.eq(true))
                         .and(FILE_UPLOAD.STATUS.eq("PENDING")).and(FILE_UPLOAD.EXPIRES_AT.ge(now))
                         .and(FILE_UPLOAD.EXPECTED_PARTS.eq(parts)).and(FILE_UPLOAD.EXPECTED_BYTES.eq(bytes))).execute() == 1;

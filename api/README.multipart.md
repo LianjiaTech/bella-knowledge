@@ -5,7 +5,7 @@
 3. 每次分片请求仍返回 `upload.part`。最后一片可以先到，后续分片也会触发检查。自动合并要求恰好 `total_parts` 片，编号连续，非末片至少 5 MiB，且总字节数与 `total_bytes` 相同。
 4. `GET /v1/uploads/{upload_id}` 返回 `Upload`。只有 `completed` 返回 `file`；`pending`、`completing`、`cancelled`、`expired` 不返回该字段。`expired` 是对过期 `pending` 的查询结果，不是新的数据库状态。
 
-`pending` 时可重传同一编号覆盖原分片；重试最后一片时，已提交的 `total_parts` 和 `total_bytes` 不能修改。进入 `completing` 后不再覆盖分片；相同总量和分片大小的末片重试返回已接受的分片回执。开启自动完成的会话串行处理同一会话的写操作；`upload_busy` 表示可重试。
+`pending` 时可重传同一编号覆盖原分片；重试最后一片时，已提交的 `total_parts` 和 `total_bytes` 不能修改。进入 `completing` 后不再覆盖分片；重复分片在 `PENDING` 时沿用对象存储的覆盖语义；进入完成阶段后不再接受分片上传。开启自动完成的会话串行处理同一会话的写操作；`upload_busy` 表示可重试。
 
 如果自动合并失败，分片成功回执仍然有效。`pending` 可修正分片或调用 `/complete` 按原有规则手动完成，`completing` 可调用 `/complete` 继续完成，即使会话已经超过有效期。对已完成的会话再次调用 `/complete` 返回同一文件。
 

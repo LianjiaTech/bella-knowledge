@@ -430,34 +430,6 @@ public class FileUploadRecord extends UpdatableRecordImpl<FileUploadRecord> {
         return (Long) get(28);
     }
 
-    /**
-     * Setter for <code>file_upload.last_part_etag</code>. 完成时最后一片ETag
-     */
-    public void setLastPartEtag(String value) {
-        set(29, value);
-    }
-
-    /**
-     * Getter for <code>file_upload.last_part_etag</code>. 完成时最后一片ETag
-     */
-    public String getLastPartEtag() {
-        return (String) get(29);
-    }
-
-    /**
-     * Setter for <code>file_upload.last_part_size</code>. 完成时最后一片大小
-     */
-    public void setLastPartSize(Long value) {
-        set(30, value);
-    }
-
-    /**
-     * Getter for <code>file_upload.last_part_size</code>. 完成时最后一片大小
-     */
-    public Long getLastPartSize() {
-        return (Long) get(30);
-    }
-
     @Override
     public Record1<Long> key() {
         return (Record1) super.key();
@@ -477,7 +449,7 @@ public class FileUploadRecord extends UpdatableRecordImpl<FileUploadRecord> {
     /**
      * Create a detached, initialised FileUploadRecord
      */
-    public FileUploadRecord(Long id, String uploadId, String spaceCode, String akCode, String fileId, String filename, String extension, String purpose, String mimeType, String type, String charset, String bucket, String path, Long declaredBytes, String storageUploadId, String ancestorId, String metadata, String description, String cities, String tags, String status, LocalDateTime expiresAt, Long cuid, String cuName, LocalDateTime ctime, LocalDateTime mtime, Boolean autoComplete, Integer expectedParts, Long expectedBytes, String lastPartEtag, Long lastPartSize) {
+    public FileUploadRecord(Long id, String uploadId, String spaceCode, String akCode, String fileId, String filename, String extension, String purpose, String mimeType, String type, String charset, String bucket, String path, Long declaredBytes, String storageUploadId, String ancestorId, String metadata, String description, String cities, String tags, String status, LocalDateTime expiresAt, Long cuid, String cuName, LocalDateTime ctime, LocalDateTime mtime, Boolean autoComplete, Integer expectedParts, Long expectedBytes) {
         super(FileUpload.FILE_UPLOAD);
 
         setId(id);
@@ -509,7 +481,5 @@ public class FileUploadRecord extends UpdatableRecordImpl<FileUploadRecord> {
         setAutoComplete(autoComplete);
         setExpectedParts(expectedParts);
         setExpectedBytes(expectedBytes);
-        setLastPartEtag(lastPartEtag);
-        setLastPartSize(lastPartSize);
     }
 }
