@@ -45,8 +45,6 @@ import com.ke.bella.files.protocol.UploadException;
 import com.ke.bella.files.protocol.UploadOps.CreateUploadOp;
 import com.ke.bella.files.protocol.UploadOps.UploadPartOp;
 import com.ke.bella.files.protocol.UploadPart;
-import com.ke.bella.files.service.lock.DistributedLock;
-import com.ke.bella.files.service.lock.DistributedLock.LockUnavailableException;
 import com.ke.bella.files.service.lock.FileUniquenessLock;
 import com.ke.bella.files.service.storage.StoragePart;
 import com.ke.bella.files.service.storage.StorageService;
@@ -56,7 +54,6 @@ import com.ke.bella.openapi.Operator;
 public class UploadAutoCompletionTest {
     private static final String ID = "upload-1";
     private static final String SPACE = "sp-a";
-    private static final String UPLOAD_LOCK_KEY = "file-api:upload:" + ID;
     private static final long MIN = UploadService.PART_SIZE_MIN;
     private static final long MAX = 4 * MIN;
 
@@ -68,8 +65,6 @@ public class UploadAutoCompletionTest {
     private final FileDB fileDB = new FileDB();
     private final OpenAIFile file = OpenAIFile.builder().id("file-1").bytes(11L).build();
     private final TreeMap<Integer, StoragePart> uploadedParts = new TreeMap<>();
-    private final Object uploadLock = new Object();
-    private final DistributedLock distributedLock = mock(DistributedLock.class);
 
     @Before
     public void setup() throws Exception {
@@ -77,11 +72,6 @@ public class UploadAutoCompletionTest {
         FileUniquenessLock fileLock = mock(FileUniquenessLock.class);
         when(fileLock.executeWithLock(anyString(), anyString(), anyString(), anyLong(), any()))
                 .thenAnswer(call -> ((Supplier<?>) call.getArgument(4)).get());
-        when(distributedLock.execute(eq(UPLOAD_LOCK_KEY), eq(10_000L), any())).thenAnswer(call -> {
-            synchronized (uploadLock) {
-                return ((Supplier<?>) call.getArgument(2)).get();
-            }
-        });
         BucketConfig buckets = new BucketConfig();
         buckets.setPrivateBucket("bucket");
         ReflectionTestUtils.setField(service, "fileUploadRepo", repo);
@@ -89,7 +79,6 @@ public class UploadAutoCompletionTest {
         ReflectionTestUtils.setField(service, "fileService", files);
         ReflectionTestUtils.setField(service, "bucketConfig", buckets);
         ReflectionTestUtils.setField(service, "fileUniquenessLock", fileLock);
-        ReflectionTestUtils.setField(service, "distributedLock", distributedLock);
         ReflectionTestUtils.setField(service, "maxBytes", MAX);
         ReflectionTestUtils.setField(service, "sessionTtlHours", 24L);
         row.setUploadId(ID);
@@ -119,7 +108,9 @@ public class UploadAutoCompletionTest {
         });
         when(repo.startAutoCompletion(eq(ID), anyInt(), anyLong())).thenAnswer(call -> {
             synchronized (row) {
-                assertEquals("PENDING", row.getStatus());
+                if(!"PENDING".equals(row.getStatus())) {
+                    return false;
+                }
                 row.setStatus("COMPLETING");
                 return true;
             }
@@ -207,14 +198,14 @@ public class UploadAutoCompletionTest {
     }
 
     @Test
-    public void busySessionLockReturnsRetryableConflictWithoutWriting() throws Exception {
-        doThrow(new LockUnavailableException()).when(distributedLock).execute(eq(UPLOAD_LOCK_KEY), eq(10_000L), any());
+    public void invalidLastPartDoesNotPersistCompletionMetadata() {
+        UploadPartOp op = new UploadPartOp(1, 11L, true, 2, 11L);
 
-        UploadException error = assertThrows(UploadException.class, () -> last(1, 11L, 11L));
-
-        assertEquals(409, error.getHttpStatus());
-        assertEquals("upload_busy", error.getErrorCode());
-        verifyNoInteractions(storage);
+        assertEquals("invalid_completion_metadata",
+                assertThrows(UploadException.class, () -> service.recordCompletionMetadata(ID, op)).getErrorCode());
+        verify(repo, never()).recordCompletionMetadata(anyString(), anyInt(), anyLong());
+        assertNull(row.getExpectedParts());
+        assertNull(row.getExpectedBytes());
     }
 
     @Test
@@ -377,8 +368,8 @@ public class UploadAutoCompletionTest {
             start.countDown();
             String firstResult = first.get(5, TimeUnit.SECONDS);
             String secondResult = second.get(5, TimeUnit.SECONDS);
-            assertEquals("ok", firstResult.equals("ok") ? firstResult : secondResult);
-            assertEquals("upload_state_conflict", firstResult.equals("ok") ? secondResult : firstResult);
+            assertEquals("ok", firstResult);
+            assertEquals("ok", secondResult);
         } finally {
             workers.shutdownNow();
         }
@@ -400,11 +391,21 @@ public class UploadAutoCompletionTest {
     }
 
     private UploadPart last(int number, long size, long bytes) {
-        return service.uploadPart(ID, new UploadPartOp(number, size, true, number, bytes), stream());
+        return upload(number, size, true, number, bytes);
     }
 
     private UploadPart send(int number, long size) {
-        return service.uploadPart(ID, new UploadPartOp(number, size, null, null, null), stream());
+        return upload(number, size, null, null, null);
+    }
+
+    private UploadPart upload(int number, long size, Boolean last, Integer parts, Long bytes) {
+        UploadPartOp op = new UploadPartOp(number, size, last, parts, bytes);
+        if(op.isLastPart()) {
+            service.recordCompletionMetadata(ID, op);
+        }
+        UploadPart part = service.uploadPart(ID, op, stream());
+        service.tryComplete(ID);
+        return part;
     }
 
     private void assertRejected(int number, boolean last, Integer parts, Long bytes) {

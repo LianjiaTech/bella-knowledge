@@ -42,8 +42,13 @@ public class UploadController {
             @RequestParam(value = "total_parts", required = false) Integer totalParts,
             @RequestParam(value = "total_bytes", required = false) Long totalBytes) throws IOException {
         UploadPartOp op = new UploadPartOp(partNumber, data.getSize(), isLast, totalParts, totalBytes);
+        if(op.isLastPart()) {
+            uploadService.recordCompletionMetadata(uploadId, op);
+        }
         try (InputStream input = data.getInputStream()) {
-            return uploadService.uploadPart(uploadId, op, input);
+            UploadPart part = uploadService.uploadPart(uploadId, op, input);
+            uploadService.tryComplete(uploadId);
+            return part;
         }
     }
 

@@ -37,8 +37,6 @@ import com.ke.bella.files.protocol.UploadOps.CompleteUploadOp;
 import com.ke.bella.files.protocol.UploadOps.CreateUploadOp;
 import com.ke.bella.files.protocol.UploadOps.UploadPartOp;
 import com.ke.bella.files.protocol.UploadPart;
-import com.ke.bella.files.service.lock.DistributedLock;
-import com.ke.bella.files.service.lock.DistributedLock.LockUnavailableException;
 import com.ke.bella.files.service.lock.FileUniquenessLock;
 import com.ke.bella.files.service.storage.StoragePart;
 import com.ke.bella.files.service.storage.StorageService;
@@ -56,8 +54,6 @@ public class UploadService {
     // declared_bytes 列非空，未声明大小的会话用 -1 占位
     public static final long UNDECLARED_BYTES = -1L;
     private static final long FILE_LOCK_TIMEOUT_MS = 10000L;
-    private static final long UPLOAD_LOCK_WAIT_MS = 10000L;
-    private static final String UPLOAD_LOCK_PREFIX = "file-api:upload:";
     private static final IDGenerator UPLOAD_ID_GENERATOR = new IDGenerator("upload-");
 
     @Autowired
@@ -70,8 +66,6 @@ public class UploadService {
     private BucketConfig bucketConfig;
     @Autowired
     private FileUniquenessLock fileUniquenessLock;
-    @Autowired
-    private DistributedLock distributedLock;
     @Value("${bella.file-api.upload.max-bytes:5368709120}")
     private long maxBytes;
     @Value("${bella.file-api.upload.session-ttl-hours:720}")
@@ -147,48 +141,23 @@ public class UploadService {
         FileUploadDB session = loadSession(uploadId);
         boolean autoComplete = Boolean.TRUE.equals(session.getAutoComplete());
         op.validate(autoComplete, isDeclared(session) ? session.getDeclaredBytes() : null, maxBytes);
-        if(!autoComplete) {
-            requirePending(session);
-            return storePart(session, op, inputStream);
-        }
-        return withUploadLock(uploadId, () -> {
-            FileUploadDB current = loadSession(uploadId);
-            boolean last = op.isLastPart();
-            if(last) {
-                requireMatchingMetadata(current, op.getTotalParts(), op.getTotalBytes());
-            }
-            requirePending(current);
-            UploadPart part = storePart(current, op, inputStream);
-            if(last) {
-                current = recordCompletionMetadata(current, op.getTotalParts(), op.getTotalBytes());
-            }
-            if(current.getExpectedParts() != null) {
-                try {
-                    tryAutoComplete(current);
-                } catch (RuntimeException exception) {
-                    LOGGER.warn("Automatic completion failed for {}; retry via /complete", uploadId, exception);
-                }
-            }
-            return part;
-        });
+        requirePending(session);
+        return storePart(session, op, inputStream);
     }
 
-    private void requireMatchingMetadata(FileUploadDB session, int parts, long bytes) {
-        if(session.getExpectedParts() != null
-                && (!Objects.equals(session.getExpectedParts(), parts) || !Objects.equals(session.getExpectedBytes(), bytes))) {
-            throw conflict("completion_metadata_conflict", "total_parts and total_bytes differ from the previously submitted values");
-        }
-    }
-
-    private FileUploadDB recordCompletionMetadata(FileUploadDB session, int parts, long bytes) {
+    public void recordCompletionMetadata(String uploadId, UploadPartOp op) {
+        FileUploadDB session = loadSession(uploadId);
+        op.validate(Boolean.TRUE.equals(session.getAutoComplete()), isDeclared(session) ? session.getDeclaredBytes() : null, maxBytes);
+        Integer parts = op.getTotalParts();
+        Long bytes = op.getTotalBytes();
+        validateCompletionMetadata(session, parts, bytes);
+        requireMatchingMetadata(session, parts, bytes);
+        requirePending(session);
         if(session.getExpectedParts() != null) {
-            return session;
+            return;
         }
-        String uploadId = session.getUploadId();
         if(fileUploadRepo.recordCompletionMetadata(uploadId, parts, bytes)) {
-            session.setExpectedParts(parts);
-            session.setExpectedBytes(bytes);
-            return session;
+            return;
         }
         FileUploadDB current = loadSession(uploadId);
         requirePending(current);
@@ -196,7 +165,45 @@ public class UploadService {
         if(current.getExpectedParts() == null) {
             throw conflict("upload_state_conflict", "completion metadata could not be saved; retry the last part");
         }
-        return current;
+    }
+
+    public void tryComplete(String uploadId) {
+        FileUploadDB session = loadSession(uploadId);
+        if(!Boolean.TRUE.equals(session.getAutoComplete()) || session.getExpectedParts() == null) {
+            return;
+        }
+        try {
+            tryAutoComplete(session);
+        } catch (UploadException exception) {
+            if("upload_completing".equals(exception.getErrorCode()) || "upload_state_conflict".equals(exception.getErrorCode())) {
+                return;
+            }
+            throw exception;
+        } catch (IllegalStateException exception) {
+            LOGGER.warn("Automatic completion failed for {}; retry via /complete", uploadId, exception);
+        }
+    }
+
+    private void validateCompletionMetadata(FileUploadDB session, Integer parts, Long bytes) {
+        if(!Boolean.TRUE.equals(session.getAutoComplete())) {
+            throw badRequest("auto_complete_disabled", "automatic completion parameters require auto_complete");
+        }
+        if(parts == null || parts < 1 || parts > UploadPartOp.MAX_PARTS) {
+            throw badRequest("invalid_completion_metadata", "total_parts must be between 1 and " + UploadPartOp.MAX_PARTS);
+        }
+        if(bytes == null || bytes <= 0 || bytes > maxBytes) {
+            throw badRequest("invalid_completion_metadata", "total_bytes must be between 1 and " + maxBytes);
+        }
+        if(isDeclared(session) && !Objects.equals(bytes, session.getDeclaredBytes())) {
+            throw badRequest("invalid_completion_metadata", "total_bytes must match the bytes declared when creating the upload");
+        }
+    }
+
+    private void requireMatchingMetadata(FileUploadDB session, int parts, long bytes) {
+        if(session.getExpectedParts() != null
+                && (!Objects.equals(session.getExpectedParts(), parts) || !Objects.equals(session.getExpectedBytes(), bytes))) {
+            throw conflict("completion_metadata_conflict", "total_parts and total_bytes differ from the previously submitted values");
+        }
     }
 
     private UploadPart storePart(FileUploadDB session, UploadPartOp op, InputStream inputStream) {
@@ -237,20 +244,7 @@ public class UploadService {
         if("COMPLETED".equals(session.getStatus())) {
             return toUpload(session, fileService.getFile(session.getFileId()));
         }
-        Supplier<Upload> complete = () ->
-                withFileLock(session, () -> completeLocked(loadSession(uploadId), op, null));
-        return Boolean.TRUE.equals(session.getAutoComplete()) ? withUploadLock(uploadId, complete) : complete.get();
-    }
-
-    private <T> T withUploadLock(String uploadId, Supplier<T> action) {
-        try {
-            return distributedLock.execute(UPLOAD_LOCK_PREFIX + uploadId, UPLOAD_LOCK_WAIT_MS, action);
-        } catch (LockUnavailableException exception) {
-            throw conflict("upload_busy", "another operation is in progress; retry the request");
-        } catch (InterruptedException exception) {
-            Thread.currentThread().interrupt();
-            throw conflict("upload_busy", "waiting for the upload was interrupted; retry the request");
-        }
+        return withFileLock(session, () -> completeLocked(loadSession(uploadId), op, null));
     }
 
     private Upload withFileLock(FileUploadDB session, Supplier<Upload> action) {
@@ -341,9 +335,6 @@ public class UploadService {
 
     public Upload cancel(String uploadId) {
         FileUploadDB session = loadSession(uploadId);
-        if(Boolean.TRUE.equals(session.getAutoComplete())) {
-            return withUploadLock(uploadId, () -> cancelPending(loadSession(uploadId)));
-        }
         return cancelPending(session);
     }
 
