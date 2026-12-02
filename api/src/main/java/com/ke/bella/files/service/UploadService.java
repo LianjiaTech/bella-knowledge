@@ -45,6 +45,7 @@ import com.ke.bella.files.utils.FilePurposeClassifier;
 import com.ke.bella.files.utils.JsonUtils;
 import com.ke.bella.files.utils.FileUtils;
 
+import lombok.Getter;
 import lombok.extern.slf4j.Slf4j;
 
 @Slf4j
@@ -66,6 +67,7 @@ public class UploadService {
     private BucketConfig bucketConfig;
     @Autowired
     private FileUniquenessLock fileUniquenessLock;
+    @Getter
     @Value("${bella.file-api.upload.max-bytes:5368709120}")
     private long maxBytes;
     @Value("${bella.file-api.upload.session-ttl-hours:720}")
@@ -137,12 +139,6 @@ public class UploadService {
         }
     }
 
-    public void validatePartRequest(String uploadId, UploadPartOp op) {
-        FileUploadDB session = loadSession(uploadId);
-        boolean autoComplete = Boolean.TRUE.equals(session.getAutoComplete());
-        op.validate(autoComplete, isDeclared(session) ? session.getDeclaredBytes() : null, maxBytes);
-    }
-
     public UploadPart uploadPart(String uploadId, int partNumber, long size, InputStream inputStream) {
         FileUploadDB session = loadSession(uploadId);
         requirePending(session);
@@ -151,8 +147,8 @@ public class UploadService {
         return toUploadPart(uploadId, partNumber, size, etag, LocalDateTime.now());
     }
 
-    public void recordCompletionMetadata(String uploadId, int parts, long bytes) {
-        FileUploadDB session = loadSession(uploadId);
+    public void recordCompletionMetadata(FileUploadDB session, int parts, long bytes) {
+        String uploadId = session.getUploadId();
         requireMatchingMetadata(session, parts, bytes);
         requirePending(session);
         if(session.getExpectedParts() != null) {
@@ -171,7 +167,7 @@ public class UploadService {
 
     public void tryComplete(String uploadId) {
         FileUploadDB session = loadSession(uploadId);
-        if(!Boolean.TRUE.equals(session.getAutoComplete()) || session.getExpectedParts() == null) {
+        if(session.getExpectedParts() == null) {
             return;
         }
         try {
@@ -406,7 +402,7 @@ public class UploadService {
         return sorted;
     }
 
-    private FileUploadDB loadSession(String uploadId) {
+    public FileUploadDB loadSession(String uploadId) {
         FileUploadDB session = findSession(uploadId);
         if(isExpired(session)) {
             throw badRequest("upload_expired", "upload has expired: " + uploadId);
@@ -426,7 +422,7 @@ public class UploadService {
         return "PENDING".equals(session.getStatus()) && session.getExpiresAt().isBefore(LocalDateTime.now());
     }
 
-    private boolean isDeclared(FileUploadDB session) {
+    public static boolean isDeclared(FileUploadDB session) {
         return session.getDeclaredBytes() != null && session.getDeclaredBytes() >= 0;
     }
 

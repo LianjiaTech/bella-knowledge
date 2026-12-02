@@ -14,6 +14,7 @@ import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.multipart.MultipartFile;
 
 import com.ke.bella.files.annotations.FileAPI;
+import com.ke.bella.files.db.tables.pojos.FileUploadDB;
 import com.ke.bella.files.protocol.OpenapiListResponse;
 import com.ke.bella.files.protocol.Upload;
 import com.ke.bella.files.protocol.UploadOps.CompleteUploadOp;
@@ -41,14 +42,18 @@ public class UploadController {
             @RequestParam(value = "is_last", required = false) Boolean isLast,
             @RequestParam(value = "total_parts", required = false) Integer totalParts,
             @RequestParam(value = "total_bytes", required = false) Long totalBytes) throws IOException {
+        FileUploadDB session = uploadService.loadSession(uploadId);
+        boolean autoComplete = Boolean.TRUE.equals(session.getAutoComplete());
         UploadPartOp op = new UploadPartOp(partNumber, data.getSize(), isLast, totalParts, totalBytes);
-        uploadService.validatePartRequest(uploadId, op);
+        op.validate(autoComplete, UploadService.isDeclared(session) ? session.getDeclaredBytes() : null, uploadService.getMaxBytes());
         if(op.isLastPart()) {
-            uploadService.recordCompletionMetadata(uploadId, totalParts, totalBytes);
+            uploadService.recordCompletionMetadata(session, totalParts, totalBytes);
         }
         try (InputStream input = data.getInputStream()) {
             UploadPart part = uploadService.uploadPart(uploadId, partNumber, op.getContentLength(), input);
-            uploadService.tryComplete(uploadId);
+            if(autoComplete) {
+                uploadService.tryComplete(uploadId);
+            }
             return part;
         }
     }
