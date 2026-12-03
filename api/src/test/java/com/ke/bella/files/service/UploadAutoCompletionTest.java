@@ -222,7 +222,8 @@ public class UploadAutoCompletionTest {
 
     @Test
     public void automaticallyCompletesAndRejectsPartRetryAfterCompletion() {
-        last(1, 11L, 11L);
+        UploadPart completedPart = last(1, 11L, 11L);
+        assertEquals("completed", completedPart.getUploadStatus());
         assertSame(file, service.get(ID).getFile());
         assertEquals("completed", service.get(ID).getStatus());
         assertSame(file, service.complete(ID, null).getFile());
@@ -289,6 +290,18 @@ public class UploadAutoCompletionTest {
     }
 
     @Test
+    public void automaticCompletionConflictReturnsUploadedPartDetails() {
+        when(files.exists(eq(SPACE), eq(""), eq("a.txt"))).thenReturn(true);
+
+        UploadException error = assertThrows(UploadException.class, () -> last(1, 11L, 11L));
+
+        assertEquals("file_already_exists", error.getErrorCode());
+        assertNotNull(error.getPart());
+        assertEquals(Integer.valueOf(1), error.getPart().getPartNumber());
+        assertEquals("pending", error.getUploadStatus());
+    }
+
+    @Test
     public void manualCompletionCannotBypassExpectedBytesWhenBytesWereNotDeclared() {
         last(1, 101L, 100L);
         assertEquals("invalid_parts", assertThrows(UploadException.class, () -> service.complete(ID, null)).getErrorCode());
@@ -299,7 +312,9 @@ public class UploadAutoCompletionTest {
         doThrow(new IllegalStateException("temporary listing failure"))
                 .doAnswer(call -> new ArrayList<>(uploadedParts.values()))
                 .when(storage).listParts("bucket", "target", "multipart");
-        last(1, 100L, 100L);
+        UploadException error = assertThrows(UploadException.class, () -> last(1, 100L, 100L));
+        assertEquals("upload_completion_failed", error.getErrorCode());
+        assertNotNull(error.getPart());
         assertEquals("pending", service.get(ID).getStatus());
         assertEquals("completed", service.complete(ID, null).getStatus());
     }
@@ -351,7 +366,10 @@ public class UploadAutoCompletionTest {
     public void completionFailureLeavesRecoverableCompletingSession() {
         doThrow(new IllegalStateException("transient storage failure")).doNothing().when(storage)
                 .completeMultipartUpload(eq("bucket"), eq("target"), eq("multipart"), anyList());
-        last(1, 11L, 11L);
+        UploadException error = assertThrows(UploadException.class, () -> last(1, 11L, 11L));
+        assertEquals("upload_completion_failed", error.getErrorCode());
+        assertNotNull(error.getPart());
+        assertEquals("completing", error.getUploadStatus());
         assertEquals("completing", service.get(ID).getStatus());
         assertNull(service.get(ID).getFile());
         assertEquals("upload_state_conflict", assertThrows(UploadException.class, () -> service.cancel(ID)).getErrorCode());

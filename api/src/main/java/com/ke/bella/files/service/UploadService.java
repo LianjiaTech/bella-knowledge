@@ -165,20 +165,22 @@ public class UploadService {
         }
     }
 
-    public void tryComplete(String uploadId) {
+    public Upload tryComplete(String uploadId) {
         FileUploadDB session = loadSession(uploadId);
         if(!"PENDING".equals(session.getStatus()) || session.getExpectedParts() == null) {
-            return;
+            OpenAIFile file = "COMPLETED".equals(session.getStatus()) ? fileService.getFile(session.getFileId()) : null;
+            return toUpload(session, file);
         }
         try {
-            tryAutoComplete(session);
+            return tryAutoComplete(session);
         } catch (UploadException exception) {
             if("upload_completing".equals(exception.getErrorCode()) || "upload_state_conflict".equals(exception.getErrorCode())) {
-                return;
+                return get(uploadId);
             }
             throw exception;
         } catch (IllegalStateException exception) {
             LOGGER.warn("Automatic completion failed for {}; retry via /complete", uploadId, exception);
+            throw conflict("upload_completion_failed", "automatic completion failed; retry /complete");
         }
     }
 
@@ -195,15 +197,15 @@ public class UploadService {
                 .partNumber(partNumber).size(size).etag(normalized).build();
     }
 
-    private void tryAutoComplete(FileUploadDB session) {
+    private Upload tryAutoComplete(FileUploadDB session) {
         List<StoragePart> parts;
         List<StoragePart> uploadedParts = listStorageParts(session);
         try {
             parts = validateParts(session, uploadedParts, null);
         } catch (UploadException invalidParts) {
-            return;
+            return toUpload(session, null);
         }
-        withFileLock(session, () -> completeLocked(loadSession(session.getUploadId()), null, parts));
+        return withFileLock(session, () -> completeLocked(loadSession(session.getUploadId()), null, parts));
     }
 
     public Upload get(String uploadId) {

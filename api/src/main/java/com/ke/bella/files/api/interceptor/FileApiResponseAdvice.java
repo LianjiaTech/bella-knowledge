@@ -105,6 +105,11 @@ public class FileApiResponseAdvice implements ResponseBodyAdvice<Object> {
         CustomOpenAiError customOpenAiError = new CustomOpenAiError();
         customOpenAiError.setCode(code);
         customOpenAiError.setError(openAiErrorDetails);
+        if(e instanceof UploadException) {
+            UploadException uploadException = (UploadException) e;
+            customOpenAiError.setPart(uploadException.getPart());
+            customOpenAiError.setUploadStatus(uploadException.getUploadStatus());
+        }
         return customOpenAiError;
     }
 }

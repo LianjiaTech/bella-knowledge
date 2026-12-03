@@ -17,6 +17,7 @@ import com.ke.bella.files.annotations.FileAPI;
 import com.ke.bella.files.db.tables.pojos.FileUploadDB;
 import com.ke.bella.files.protocol.OpenapiListResponse;
 import com.ke.bella.files.protocol.Upload;
+import com.ke.bella.files.protocol.UploadException;
 import com.ke.bella.files.protocol.UploadOps.CompleteUploadOp;
 import com.ke.bella.files.protocol.UploadOps.CreateUploadOp;
 import com.ke.bella.files.protocol.UploadOps.UploadPartOp;
@@ -53,8 +54,18 @@ public class UploadController {
         try (InputStream input = data.getInputStream()) {
             part = uploadService.uploadPart(uploadId, partNumber, op.getContentLength(), input);
         }
-        if(autoComplete) {
-            uploadService.tryComplete(uploadId);
+        try {
+            Upload upload = autoComplete ? uploadService.tryComplete(uploadId) : uploadService.get(uploadId);
+            part.setUploadStatus(upload.getStatus());
+        } catch (UploadException exception) {
+            String uploadStatus = null;
+            try {
+                uploadStatus = uploadService.get(uploadId).getStatus();
+            } catch (RuntimeException ignored) {
+            }
+            part.setUploadStatus(uploadStatus);
+            exception.attachUploadPart(part, uploadStatus);
+            throw exception;
         }
         return part;
     }
