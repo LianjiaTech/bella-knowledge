@@ -45,7 +45,7 @@ public class UploadController {
         FileUploadDB session = uploadService.loadSession(uploadId);
         boolean autoComplete = Boolean.TRUE.equals(session.getAutoComplete());
         UploadPartOp op = new UploadPartOp(partNumber, data.getSize(), totalParts, totalBytes);
-        op.validate(autoComplete, UploadService.isDeclared(session) ? session.getDeclaredBytes() : null, uploadService.getMaxBytes());
+        op.validate(UploadService.isDeclared(session) ? session.getDeclaredBytes() : null, uploadService.getMaxBytes());
         if(totalParts != null || totalBytes != null) {
             uploadService.recordCompletionMetadata(session, totalParts, totalBytes);
         }

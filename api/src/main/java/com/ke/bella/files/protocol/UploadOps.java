@@ -31,15 +31,12 @@ public class UploadOps {
         Integer totalParts;
         Long totalBytes;
 
-        public void validate(boolean autoComplete, Long declaredBytes, long maxBytes) {
+        public void validate(Long declaredBytes, long maxBytes) {
             if(partNumber < 1 || partNumber > MAX_PARTS) {
                 throw new UploadException(400, "invalid_part_number", "part_number must be between 1 and " + MAX_PARTS);
             }
             if(contentLength <= 0 || contentLength > PART_SIZE_MAX) {
                 throw new UploadException(400, "invalid_part_size", "part size must be between 1 and " + PART_SIZE_MAX);
-            }
-            if(!autoComplete && (totalParts != null || totalBytes != null)) {
-                throw new UploadException(400, "auto_complete_disabled", "automatic completion parameters require auto_complete");
             }
             if(totalParts == null && totalBytes == null) {
                 return;

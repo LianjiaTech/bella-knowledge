@@ -57,8 +57,8 @@ public class FileUploadRepo implements BaseRepo {
         LocalDateTime now = LocalDateTime.now();
         return db.update(FILE_UPLOAD).set(FILE_UPLOAD.EXPECTED_PARTS, parts).set(FILE_UPLOAD.EXPECTED_BYTES, bytes)
                 .set(FILE_UPLOAD.MTIME, now)
-                .where(FILE_UPLOAD.UPLOAD_ID.eq(uploadId).and(FILE_UPLOAD.AUTO_COMPLETE.eq(true))
-                        .and(FILE_UPLOAD.STATUS.eq("PENDING")).and(FILE_UPLOAD.EXPIRES_AT.ge(now))
+                .where(FILE_UPLOAD.UPLOAD_ID.eq(uploadId).and(FILE_UPLOAD.STATUS.eq("PENDING"))
+                        .and(FILE_UPLOAD.EXPIRES_AT.ge(now))
                         .and(FILE_UPLOAD.EXPECTED_PARTS.isNull()).and(FILE_UPLOAD.EXPECTED_BYTES.isNull())).execute() == 1;
     }
 

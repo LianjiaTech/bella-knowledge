@@ -183,12 +183,14 @@ public class UploadAutoCompletionTest {
     }
 
     @Test
-    public void manualUploadStaysPendingAndRejectsAutomaticParameters() {
+    public void manualUploadStaysPendingAndRecordsCompletionMetadata() {
         row.setAutoComplete(false);
-        assertEquals("auto_complete_disabled", assertThrows(UploadException.class, () -> metadata(1, 11L, 1, 11L)).getErrorCode());
-        assertEquals("auto_complete_disabled", assertThrows(UploadException.class,
+        metadata(1, 11L, 1, 11L);
+        assertEquals(Integer.valueOf(1), row.getExpectedParts());
+        assertEquals(Long.valueOf(11L), row.getExpectedBytes());
+        assertEquals("invalid_completion_metadata", assertThrows(UploadException.class,
                 () -> upload(1, 11L, 1, null)).getErrorCode());
-        send(1, 11L);
+        verify(repo).recordCompletionMetadata(ID, 1, 11L);
         verify(storage, never()).listParts(anyString(), anyString(), anyString());
         assertEquals("pending", service.get(ID).getStatus());
         assertSame(file, service.complete(ID, null).getFile());

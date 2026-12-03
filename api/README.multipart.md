@@ -1,7 +1,7 @@
 # 分片上传自动完成
 
 1. `POST /v1/uploads` 的 JSON 中设置 `auto_complete: true`。省略时默认关闭；原有客户端仍需调用 `/complete`。创建时的 `bytes` 可省略。
-2. 向 `POST /v1/uploads/{upload_id}/parts` 提交 multipart 表单。每个分片提交 `part_number` 和 `data`；客户端第一次知道总量时，可以在当前分片请求中附带 `total_parts` 和 `total_bytes`。两个字段必须同时提供，`total_parts` 在 1–10000 之间，`total_bytes` 必须为正、在系统上限以内，并与创建时声明的 `bytes` 一致（如已声明）。未开启自动完成的会话拒绝这些附加参数。
+2. 向 `POST /v1/uploads/{upload_id}/parts` 提交 multipart 表单。每个分片提交 `part_number` 和 `data`；客户端第一次知道总量时，可以在当前分片请求中附带 `total_parts` 和 `total_bytes`。两个字段必须同时提供，`total_parts` 在 1–10000 之间，`total_bytes` 必须为正、在系统上限以内，并与创建时声明的 `bytes` 一致（如已声明）。手动完成会话也可以提交这些字段，服务端会记录约束但不会自动合并。
 3. 每次分片请求仍返回 `upload.part`，并通过 `upload_status` 返回上传会话状态：`pending`、`completing` 或 `completed`。自动合并要求恰好 `total_parts` 片，编号连续，非末片至少 5 MiB，且总字节数与 `total_bytes` 相同。
 4. `GET /v1/uploads/{upload_id}` 返回 `Upload`。只有 `completed` 返回 `file`；`pending`、`completing`、`cancelled`、`expired` 不返回该字段。`expired` 是对过期 `pending` 的查询结果，不是新的数据库状态。
 
