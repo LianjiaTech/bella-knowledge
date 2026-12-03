@@ -118,9 +118,11 @@ public class UploadAutoCompletionTest {
             row.setExpectedBytes(call.getArgument(2));
             return true;
         });
-        when(repo.startAutoCompletion(eq(ID), anyInt(), anyLong())).thenAnswer(call -> {
+        when(repo.startCompletion(eq(ID), any(), any())).thenAnswer(call -> {
             synchronized (row) {
-                if(!"PENDING".equals(row.getStatus())) {
+                if(!"PENDING".equals(row.getStatus())
+                        || !java.util.Objects.equals(row.getExpectedParts(), call.getArgument(1))
+                        || !java.util.Objects.equals(row.getExpectedBytes(), call.getArgument(2))) {
                     return false;
                 }
                 row.setStatus("COMPLETING");
@@ -272,6 +274,21 @@ public class UploadAutoCompletionTest {
     }
 
     @Test
+    public void manualCompletionDoesNotWinMetadataRace() {
+        send(1, 11L);
+        doAnswer(call -> {
+            row.setExpectedParts(2);
+            row.setExpectedBytes(12L);
+            return false;
+        }).when(repo).startCompletion(eq(ID), isNull(), isNull());
+
+        assertEquals("upload_completing", assertThrows(UploadException.class, () -> service.complete(ID, null)).getErrorCode());
+        assertEquals("pending", service.get(ID).getStatus());
+        verify(storage, never()).completeMultipartUpload(anyString(), anyString(), anyString(), anyList());
+        verify(repo, never()).bindFileId(ID, "file-1");
+    }
+
+    @Test
     public void manualCompletionCannotBypassExpectedBytesWhenBytesWereNotDeclared() {
         last(1, 101L, 100L);
         assertEquals("invalid_parts", assertThrows(UploadException.class, () -> service.complete(ID, null)).getErrorCode());
@@ -340,7 +357,7 @@ public class UploadAutoCompletionTest {
         assertEquals("upload_state_conflict", assertThrows(UploadException.class, () -> service.cancel(ID)).getErrorCode());
         row.setExpiresAt(LocalDateTime.now().minusSeconds(1));
         assertEquals("completed", service.complete(ID, null).getStatus());
-        verify(repo).startAutoCompletion(ID, 1, 11L);
+        verify(repo).startCompletion(ID, 1, 11L);
         verify(repo).bindFileId(ID, "file-1");
     }
 

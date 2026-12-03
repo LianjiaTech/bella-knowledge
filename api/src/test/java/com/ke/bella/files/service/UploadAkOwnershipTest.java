@@ -71,7 +71,7 @@ public class UploadAkOwnershipTest {
         session.setCtime(LocalDateTime.now());
         session.setExpiresAt(LocalDateTime.now().plusHours(1));
         when(repo.queryByUploadId("upload-1", "sp-a")).thenReturn(session);
-        when(repo.casStatus("upload-1", "PENDING", "COMPLETING")).thenReturn(true);
+        when(repo.startCompletion("upload-1", null, null)).thenReturn(true);
     }
 
     @After

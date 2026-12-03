@@ -254,12 +254,7 @@ public class UploadService {
         List<StoragePart> parts = objectExists ? null : (autoParts != null ? autoParts : validateParts(current, listStorageParts(current), op));
         Long finalBytes = objectExists ? completedObjectBytes(current) : null;
         if("PENDING".equals(current.getStatus())) {
-            boolean started;
-            if(autoParts != null) {
-                started = fileUploadRepo.startAutoCompletion(uploadId, current.getExpectedParts(), current.getExpectedBytes());
-            } else {
-                started = fileUploadRepo.casStatus(uploadId, "PENDING", "COMPLETING");
-            }
+            boolean started = fileUploadRepo.startCompletion(uploadId, current.getExpectedParts(), current.getExpectedBytes());
             if(!started) {
                 throw conflict("upload_completing", "upload state changed while completing");
             }

@@ -62,12 +62,11 @@ public class FileUploadRepo implements BaseRepo {
                         .and(FILE_UPLOAD.EXPECTED_PARTS.isNull()).and(FILE_UPLOAD.EXPECTED_BYTES.isNull())).execute() == 1;
     }
 
-    public boolean startAutoCompletion(String uploadId, int parts, long bytes) {
-        LocalDateTime now = LocalDateTime.now();
-        return db.update(FILE_UPLOAD).set(FILE_UPLOAD.STATUS, "COMPLETING").set(FILE_UPLOAD.MTIME, now)
-                .where(FILE_UPLOAD.UPLOAD_ID.eq(uploadId).and(FILE_UPLOAD.AUTO_COMPLETE.eq(true))
-                        .and(FILE_UPLOAD.STATUS.eq("PENDING")).and(FILE_UPLOAD.EXPIRES_AT.ge(now))
-                        .and(FILE_UPLOAD.EXPECTED_PARTS.eq(parts)).and(FILE_UPLOAD.EXPECTED_BYTES.eq(bytes))).execute() == 1;
+    public boolean startCompletion(String uploadId, Integer expectedParts, Long expectedBytes) {
+        return db.update(FILE_UPLOAD).set(FILE_UPLOAD.STATUS, "COMPLETING").set(FILE_UPLOAD.MTIME, LocalDateTime.now())
+                .where(FILE_UPLOAD.UPLOAD_ID.eq(uploadId).and(FILE_UPLOAD.STATUS.eq("PENDING"))
+                        .and(expectedParts == null ? FILE_UPLOAD.EXPECTED_PARTS.isNull() : FILE_UPLOAD.EXPECTED_PARTS.eq(expectedParts))
+                        .and(expectedBytes == null ? FILE_UPLOAD.EXPECTED_BYTES.isNull() : FILE_UPLOAD.EXPECTED_BYTES.eq(expectedBytes))).execute() == 1;
     }
 
     public void bindFileId(String uploadId, String fileId) {
