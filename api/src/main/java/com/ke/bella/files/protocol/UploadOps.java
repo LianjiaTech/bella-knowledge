@@ -28,13 +28,8 @@ public class UploadOps {
 
         int partNumber;
         long contentLength;
-        Boolean isLast;
         Integer totalParts;
         Long totalBytes;
-
-        public boolean isLastPart() {
-            return Boolean.TRUE.equals(isLast);
-        }
 
         public void validate(boolean autoComplete, Long declaredBytes, long maxBytes) {
             if(partNumber < 1 || partNumber > MAX_PARTS) {
@@ -43,19 +38,19 @@ public class UploadOps {
             if(contentLength <= 0 || contentLength > PART_SIZE_MAX) {
                 throw new UploadException(400, "invalid_part_size", "part size must be between 1 and " + PART_SIZE_MAX);
             }
-            if(!autoComplete && (isLast != null || totalParts != null || totalBytes != null)) {
+            if(!autoComplete && (totalParts != null || totalBytes != null)) {
                 throw new UploadException(400, "auto_complete_disabled", "automatic completion parameters require auto_complete");
             }
-            if(!isLastPart()) {
-                if(totalParts != null || totalBytes != null) {
-                    throw new UploadException(400, "invalid_completion_metadata", "total_parts and total_bytes require is_last=true");
-                }
+            if(totalParts == null && totalBytes == null) {
                 return;
             }
-            if(totalParts == null || partNumber != totalParts) {
-                throw new UploadException(400, "invalid_completion_metadata", "total_parts must equal part_number and be between 1 and " + MAX_PARTS);
+            if(totalParts == null || totalBytes == null) {
+                throw new UploadException(400, "invalid_completion_metadata", "total_parts and total_bytes must be provided together");
             }
-            if(totalBytes == null || totalBytes <= 0 || totalBytes > maxBytes) {
+            if(totalParts < 1 || totalParts > MAX_PARTS) {
+                throw new UploadException(400, "invalid_completion_metadata", "total_parts must be between 1 and " + MAX_PARTS);
+            }
+            if(totalBytes <= 0 || totalBytes > maxBytes) {
                 throw new UploadException(400, "invalid_completion_metadata", "total_bytes must be between 1 and " + maxBytes);
             }
             if(declaredBytes != null && !totalBytes.equals(declaredBytes)) {

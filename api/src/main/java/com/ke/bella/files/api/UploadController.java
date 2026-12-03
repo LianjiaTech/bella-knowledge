@@ -40,14 +40,13 @@ public class UploadController {
     public UploadPart uploadPart(@PathVariable("upload_id") String uploadId,
             @RequestParam("data") MultipartFile data,
             @RequestParam("part_number") int partNumber,
-            @RequestParam(value = "is_last", required = false) Boolean isLast,
             @RequestParam(value = "total_parts", required = false) Integer totalParts,
             @RequestParam(value = "total_bytes", required = false) Long totalBytes) throws IOException {
         FileUploadDB session = uploadService.loadSession(uploadId);
         boolean autoComplete = Boolean.TRUE.equals(session.getAutoComplete());
-        UploadPartOp op = new UploadPartOp(partNumber, data.getSize(), isLast, totalParts, totalBytes);
+        UploadPartOp op = new UploadPartOp(partNumber, data.getSize(), totalParts, totalBytes);
         op.validate(autoComplete, UploadService.isDeclared(session) ? session.getDeclaredBytes() : null, uploadService.getMaxBytes());
-        if(op.isLastPart()) {
+        if(totalParts != null || totalBytes != null) {
             uploadService.recordCompletionMetadata(session, totalParts, totalBytes);
         }
         UploadPart part;

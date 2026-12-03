@@ -161,7 +161,7 @@ public class UploadService {
         requirePending(current);
         requireMatchingMetadata(current, parts, bytes);
         if(current.getExpectedParts() == null) {
-            throw conflict("upload_state_conflict", "completion metadata could not be saved; retry the last part");
+            throw conflict("upload_state_conflict", "completion metadata could not be saved; retry the part");
         }
     }
 
