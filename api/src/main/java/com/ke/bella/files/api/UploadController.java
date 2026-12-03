@@ -14,10 +14,8 @@ import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.multipart.MultipartFile;
 
 import com.ke.bella.files.annotations.FileAPI;
-import com.ke.bella.files.db.tables.pojos.FileUploadDB;
 import com.ke.bella.files.protocol.OpenapiListResponse;
 import com.ke.bella.files.protocol.Upload;
-import com.ke.bella.files.protocol.UploadException;
 import com.ke.bella.files.protocol.UploadOps.CompleteUploadOp;
 import com.ke.bella.files.protocol.UploadOps.CreateUploadOp;
 import com.ke.bella.files.protocol.UploadOps.UploadPartOp;
@@ -42,31 +40,10 @@ public class UploadController {
             @RequestParam("part_number") int partNumber,
             @RequestParam(value = "total_parts", required = false) Integer totalParts,
             @RequestParam(value = "total_bytes", required = false) Long totalBytes) throws IOException {
-        FileUploadDB session = uploadService.loadSession(uploadId);
-        boolean autoComplete = Boolean.TRUE.equals(session.getAutoComplete());
         UploadPartOp op = new UploadPartOp(partNumber, data.getSize(), totalParts, totalBytes);
-        op.validate(UploadService.isDeclared(session) ? session.getDeclaredBytes() : null, uploadService.getMaxBytes());
-        if(totalParts != null || totalBytes != null) {
-            uploadService.recordCompletionMetadata(session, totalParts, totalBytes);
-        }
-        UploadPart part;
         try (InputStream input = data.getInputStream()) {
-            part = uploadService.uploadPart(uploadId, partNumber, op.getContentLength(), input);
+            return uploadService.uploadPart(uploadId, op, input);
         }
-        try {
-            Upload upload = autoComplete ? uploadService.tryComplete(uploadId) : uploadService.get(uploadId);
-            part.setUploadStatus(upload.getStatus());
-        } catch (UploadException exception) {
-            String uploadStatus = null;
-            try {
-                uploadStatus = uploadService.get(uploadId).getStatus();
-            } catch (RuntimeException ignored) {
-            }
-            part.setUploadStatus(uploadStatus);
-            exception.attachUploadPart(part, uploadStatus);
-            throw exception;
-        }
-        return part;
     }
 
     @GetMapping("/{upload_id}")

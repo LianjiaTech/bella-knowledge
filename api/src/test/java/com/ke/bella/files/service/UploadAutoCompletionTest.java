@@ -6,6 +6,7 @@ import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.anyLong;
@@ -17,7 +18,6 @@ import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
-import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
@@ -28,16 +28,20 @@ import java.io.UncheckedIOException;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.concurrent.ConcurrentSkipListMap;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.CyclicBarrier;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.locks.Lock;
+import java.util.concurrent.locks.ReentrantReadWriteLock;
 import java.util.function.Supplier;
 
 import org.junit.After;
 import org.junit.Before;
 import org.junit.Test;
+import org.junit.function.ThrowingRunnable;
 import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.web.multipart.MultipartFile;
 
@@ -72,12 +76,27 @@ public class UploadAutoCompletionTest {
     private final FileDB fileDB = new FileDB();
     private final OpenAIFile file = OpenAIFile.builder().id("file-1").bytes(11L).build();
     private final ConcurrentSkipListMap<Integer, StoragePart> uploadedParts = new ConcurrentSkipListMap<>();
+    private final CountDownLatch completionRequested = new CountDownLatch(1);
 
     @Before
     public void setup() throws Exception {
         setOperator();
         ReflectionTestUtils.setField(controller, "uploadService", service);
         FileUniquenessLock fileLock = mock(FileUniquenessLock.class);
+        ReentrantReadWriteLock sessionLock = new ReentrantReadWriteLock();
+        when(fileLock.executeWithUploadLock(eq(ID), anyBoolean(), any())).thenAnswer(call -> {
+            boolean exclusive = call.getArgument(1);
+            Lock lock = exclusive ? sessionLock.writeLock() : sessionLock.readLock();
+            if(exclusive) {
+                completionRequested.countDown();
+            }
+            lock.lock();
+            try {
+                return ((Supplier<?>) call.getArgument(2)).get();
+            } finally {
+                lock.unlock();
+            }
+        });
         when(fileLock.executeWithLock(anyString(), anyString(), anyString(), anyLong(), any()))
                 .thenAnswer(call -> {
                     synchronized (fileLock) {
@@ -252,11 +271,11 @@ public class UploadAutoCompletionTest {
     }
 
     @Test
-    public void wrongPartSizesStayPendingUntilAReplacementMakesThemValid() {
+    public void wrongPartSizesReturnSameErrorUntilAReplacementMakesThemValid() {
         send(1, 1L);
-        metadata(2, 7L, 2, MIN + 7L);
+        assertSameCompletionError(() -> metadata(2, 7L, 2, MIN + 7L), "invalid_parts", 400);
         assertEquals("pending", service.get(ID).getStatus());
-        send(1, MIN + 1);
+        assertSameCompletionError(() -> send(1, MIN + 1), "invalid_parts", 400);
         assertEquals("pending", service.get(ID).getStatus());
         send(1, MIN);
         assertEquals("completed", service.get(ID).getStatus());
@@ -267,8 +286,7 @@ public class UploadAutoCompletionTest {
     public void extraPartsBlockBothCompletionPathsEvenWhenBytesMatch() {
         send(1, MIN);
         send(3, 1L);
-        metadata(2, MIN, 2, 2 * MIN + 1L);
-        assertEquals("invalid_parts", assertThrows(UploadException.class, () -> service.complete(ID, null)).getErrorCode());
+        assertSameCompletionError(() -> metadata(2, MIN, 2, 2 * MIN + 1L), "invalid_parts", 400);
         assertEquals("pending", service.get(ID).getStatus());
         verify(storage, never()).completeMultipartUpload(anyString(), anyString(), anyString(), anyList());
         verify(repo, never()).bindFileId(ID, "file-1");
@@ -303,8 +321,7 @@ public class UploadAutoCompletionTest {
 
     @Test
     public void manualCompletionCannotBypassExpectedBytesWhenBytesWereNotDeclared() {
-        metadata(1, 101L, 1, 100L);
-        assertEquals("invalid_parts", assertThrows(UploadException.class, () -> service.complete(ID, null)).getErrorCode());
+        assertSameCompletionError(() -> metadata(1, 101L, 1, 100L), "invalid_parts", 400);
         assertEquals("pending", service.get(ID).getStatus());
         verify(storage, never()).completeMultipartUpload(anyString(), anyString(), anyString(), anyList());
         verify(repo, never()).bindFileId(ID, "file-1");
@@ -364,7 +381,8 @@ public class UploadAutoCompletionTest {
 
     @Test
     public void completionFailureLeavesRecoverableCompletingSession() {
-        doThrow(new IllegalStateException("transient storage failure")).doNothing().when(storage)
+        doThrow(new IllegalStateException("transient storage failure")).doThrow(new IllegalStateException("still unavailable"))
+                .doNothing().when(storage)
                 .completeMultipartUpload(eq("bucket"), eq("target"), eq("multipart"), anyList());
         UploadException error = assertThrows(UploadException.class, () -> metadata(1, 11L, 1, 11L));
         assertEquals("upload_completion_failed", error.getErrorCode());
@@ -372,11 +390,22 @@ public class UploadAutoCompletionTest {
         assertEquals("completing", error.getUploadStatus());
         assertEquals("completing", service.get(ID).getStatus());
         assertNull(service.get(ID).getFile());
+        UploadException explicitError = assertThrows(UploadException.class, () -> controller.complete(ID, null));
+        assertEquals(error.getErrorCode(), explicitError.getErrorCode());
+        assertEquals(error.getHttpStatus(), explicitError.getHttpStatus());
         assertEquals("upload_state_conflict", assertThrows(UploadException.class, () -> service.cancel(ID)).getErrorCode());
         row.setExpiresAt(LocalDateTime.now().minusSeconds(1));
         assertEquals("completed", service.complete(ID, null).getStatus());
         verify(repo).startCompletion(ID, 1, 11L);
         verify(repo).bindFileId(ID, "file-1");
+    }
+
+    @Test
+    public void completeWithoutPartsKeepsSessionPending() {
+        UploadException error = assertThrows(UploadException.class, () -> controller.complete(ID, null));
+        assertEquals("invalid_parts", error.getErrorCode());
+        assertEquals("pending", service.get(ID).getStatus());
+        verify(repo, never()).startCompletion(eq(ID), any(), any());
     }
 
     @Test
@@ -404,34 +433,58 @@ public class UploadAutoCompletionTest {
     }
 
     @Test
-    public void concurrentMetadataPartRetriesMergeAndBindOnce() throws Exception {
+    public void concurrentPartReplacementMergesLatestEtagAndBindsOnce() throws Exception {
+        row.setExpectedParts(1);
+        row.setExpectedBytes(11L);
         CyclicBarrier writes = new CyclicBarrier(2);
-        doAnswer(call -> {
-            uploadedParts.put(1, new StoragePart(1, 11L, "etag-1"));
+        when(storage.uploadPart(eq("bucket"), eq("target"), eq("multipart"), eq(1), any(), eq(10L))).thenAnswer(call -> {
+            uploadedParts.put(1, new StoragePart(1, 10L, "original"));
             writes.await(5, TimeUnit.SECONDS);
-            return "etag-1";
-        }).when(storage).uploadPart(eq("bucket"), eq("target"), eq("multipart"), eq(1), any(), eq(11L));
+            return "original";
+        });
+        when(storage.uploadPart(eq("bucket"), eq("target"), eq("multipart"), eq(1), any(), eq(11L))).thenAnswer(call -> {
+            writes.await(5, TimeUnit.SECONDS);
+            if(!completionRequested.await(5, TimeUnit.SECONDS)) {
+                throw new AssertionError("completion did not start while the replacement was uploading");
+            }
+            uploadedParts.put(1, new StoragePart(1, 11L, "replacement"));
+            return "replacement";
+        });
         ExecutorService workers = Executors.newFixedThreadPool(2);
         try {
-            Future<UploadPart> first = workers.submit(this::concurrentMetadataPart);
-            Future<UploadPart> second = workers.submit(this::concurrentMetadataPart);
-            assertNotNull(first.get(5, TimeUnit.SECONDS));
-            assertNotNull(second.get(5, TimeUnit.SECONDS));
+            Future<UploadPart> first = workers.submit(() -> concurrentPart(10L));
+            Future<UploadPart> second = workers.submit(() -> concurrentPart(11L));
+            assertEquals("completed", first.get(5, TimeUnit.SECONDS).getUploadStatus());
+            assertEquals("completed", second.get(5, TimeUnit.SECONDS).getUploadStatus());
         } finally {
             workers.shutdownNow();
         }
-        verify(storage, times(2)).uploadPart(eq("bucket"), eq("target"), eq("multipart"), eq(1), any(), eq(11L));
-        verify(storage).completeMultipartUpload(eq("bucket"), eq("target"), eq("multipart"), anyList());
+        verify(storage).listParts("bucket", "target", "multipart");
+        verify(storage).completeMultipartUpload(eq("bucket"), eq("target"), eq("multipart"),
+                argThat(parts -> parts.size() == 1 && "replacement".equals(parts.get(0).getEtag())));
         verify(repo).bindFileId(ID, "file-1");
+        verify(files).finalizeFileUpload(fileDB, null);
     }
 
-    private UploadPart concurrentMetadataPart() {
+    private UploadPart concurrentPart(long size) {
         setOperator();
         try {
-            return metadata(1, 11L, 1, 11L);
+            return send(1, size);
         } finally {
             BellaContext.clearAll();
         }
+    }
+
+    private void assertSameCompletionError(ThrowingRunnable automatic, String code, int httpStatus) {
+        UploadException autoError = assertThrows(UploadException.class, automatic);
+        UploadException explicitError = assertThrows(UploadException.class, () -> service.complete(ID, null));
+        assertEquals(code, autoError.getErrorCode());
+        assertEquals(httpStatus, autoError.getHttpStatus());
+        assertEquals(autoError.getErrorCode(), explicitError.getErrorCode());
+        assertEquals(autoError.getHttpStatus(), explicitError.getHttpStatus());
+        assertEquals(autoError.getMessage(), explicitError.getMessage());
+        assertNotNull(autoError.getPart());
+        assertEquals("pending", autoError.getUploadStatus());
     }
 
     private UploadPart metadata(int number, long size, int parts, long bytes) {

@@ -45,7 +45,6 @@ import com.ke.bella.files.utils.FilePurposeClassifier;
 import com.ke.bella.files.utils.JsonUtils;
 import com.ke.bella.files.utils.FileUtils;
 
-import lombok.Getter;
 import lombok.extern.slf4j.Slf4j;
 
 @Slf4j
@@ -67,7 +66,6 @@ public class UploadService {
     private BucketConfig bucketConfig;
     @Autowired
     private FileUniquenessLock fileUniquenessLock;
-    @Getter
     @Value("${bella.file-api.upload.max-bytes:5368709120}")
     private long maxBytes;
     @Value("${bella.file-api.upload.session-ttl-hours:720}")
@@ -139,15 +137,25 @@ public class UploadService {
         }
     }
 
-    public UploadPart uploadPart(String uploadId, int partNumber, long size, InputStream inputStream) {
+    public UploadPart uploadPart(String uploadId, UploadPartOp op, InputStream inputStream) {
         FileUploadDB session = loadSession(uploadId);
-        requirePending(session);
-        String etag = storageService.uploadPart(session.getBucket(), session.getPath(), session.getStorageUploadId(), partNumber,
-                inputStream, size);
-        return toUploadPart(uploadId, partNumber, size, etag, LocalDateTime.now());
+        UploadPart part = fileUniquenessLock.executeWithUploadLock(uploadId, false,
+                () -> storePart(loadSession(uploadId), op, inputStream));
+        return reportPartStatus(part, Boolean.TRUE.equals(session.getAutoComplete()));
     }
 
-    public void recordCompletionMetadata(FileUploadDB session, int parts, long bytes) {
+    private UploadPart storePart(FileUploadDB session, UploadPartOp op, InputStream inputStream) {
+        op.validate(isDeclared(session) ? session.getDeclaredBytes() : null, maxBytes);
+        if(op.getTotalParts() != null) {
+            recordCompletionMetadata(session, op.getTotalParts(), op.getTotalBytes());
+        }
+        requirePending(session);
+        String etag = storageService.uploadPart(session.getBucket(), session.getPath(), session.getStorageUploadId(),
+                op.getPartNumber(), inputStream, op.getContentLength());
+        return toUploadPart(session.getUploadId(), op.getPartNumber(), op.getContentLength(), etag, LocalDateTime.now());
+    }
+
+    private void recordCompletionMetadata(FileUploadDB session, int parts, long bytes) {
         String uploadId = session.getUploadId();
         requireMatchingMetadata(session, parts, bytes);
         requirePending(session);
@@ -165,23 +173,23 @@ public class UploadService {
         }
     }
 
-    public Upload tryComplete(String uploadId) {
-        FileUploadDB session = loadSession(uploadId);
-        if(!"PENDING".equals(session.getStatus()) || session.getExpectedParts() == null) {
-            OpenAIFile file = "COMPLETED".equals(session.getStatus()) ? fileService.getFile(session.getFileId()) : null;
-            return toUpload(session, file);
-        }
+    private UploadPart reportPartStatus(UploadPart part, boolean autoComplete) {
+        String uploadId = part.getUploadId();
         try {
-            return tryAutoComplete(session);
+            Upload upload = autoComplete ? complete(uploadId, null, true) : get(uploadId);
+            part.setUploadStatus(upload.getStatus());
         } catch (UploadException exception) {
-            if("upload_completing".equals(exception.getErrorCode()) || "upload_state_conflict".equals(exception.getErrorCode())) {
-                return get(uploadId);
+            String status = null;
+            try {
+                status = get(uploadId).getStatus();
+            } catch (RuntimeException statusError) {
+                exception.addSuppressed(statusError);
             }
+            part.setUploadStatus(status);
+            exception.attachUploadPart(part, status);
             throw exception;
-        } catch (IllegalStateException exception) {
-            LOGGER.warn("Automatic completion failed for {}; retry via /complete", uploadId, exception);
-            throw conflict("upload_completion_failed", "automatic completion failed; retry /complete");
         }
+        return part;
     }
 
     private void requireMatchingMetadata(FileUploadDB session, int parts, long bytes) {
@@ -197,17 +205,6 @@ public class UploadService {
                 .partNumber(partNumber).size(size).etag(normalized).build();
     }
 
-    private Upload tryAutoComplete(FileUploadDB session) {
-        List<StoragePart> parts;
-        List<StoragePart> uploadedParts = listStorageParts(session);
-        try {
-            parts = validateParts(session, uploadedParts, null);
-        } catch (UploadException invalidParts) {
-            return toUpload(session, null);
-        }
-        return withFileLock(session, () -> completeLocked(loadSession(session.getUploadId()), null, parts));
-    }
-
     public Upload get(String uploadId) {
         FileUploadDB session = findSession(uploadId);
         OpenAIFile file = "COMPLETED".equals(session.getStatus()) ? fileService.getFile(session.getFileId()) : null;
@@ -219,11 +216,29 @@ public class UploadService {
     }
 
     public Upload complete(String uploadId, CompleteUploadOp op) {
-        FileUploadDB session = loadSession(uploadId);
-        if("COMPLETED".equals(session.getStatus())) {
-            return toUpload(session, fileService.getFile(session.getFileId()));
+        return complete(uploadId, op, false);
+    }
+
+    private Upload complete(String uploadId, CompleteUploadOp op, boolean automatic) {
+        try {
+            FileUploadDB session = loadSession(uploadId);
+            if("COMPLETED".equals(session.getStatus())) {
+                return toUpload(session, fileService.getFile(session.getFileId()));
+            }
+            if(automatic && "PENDING".equals(session.getStatus()) && session.getExpectedParts() == null) {
+                return toUpload(session, null);
+            }
+            return fileUniquenessLock.executeWithUploadLock(uploadId, true,
+                    () -> completeLocked(loadSession(uploadId), op, automatic));
+        } catch (UploadException exception) {
+            throw exception;
+        } catch (IllegalStateException exception) {
+            LOGGER.warn("Completion failed for {}", uploadId, exception);
+            throw conflict("upload_completion_failed", "completion failed; retry /complete");
+        } catch (RuntimeException exception) {
+            LOGGER.error("Completion failed for {}", uploadId, exception);
+            throw new UploadException(500, "upload_completion_failed", "completion failed; retry /complete");
         }
-        return withFileLock(session, () -> completeLocked(loadSession(uploadId), op, null));
     }
 
     private Upload withFileLock(FileUploadDB session, Supplier<Upload> action) {
@@ -231,8 +246,7 @@ public class UploadService {
                 FILE_LOCK_TIMEOUT_MS, action);
     }
 
-    private Upload completeLocked(FileUploadDB current, CompleteUploadOp op, List<StoragePart> autoParts) {
-        String uploadId = current.getUploadId();
+    private Upload completeLocked(FileUploadDB current, CompleteUploadOp op, boolean automatic) {
         if("COMPLETED".equals(current.getStatus())) {
             return toUpload(current, fileService.getFile(current.getFileId()));
         }
@@ -241,22 +255,37 @@ public class UploadService {
         }
         FileDB existingById = getFileIfPresent(current.getFileId());
         if(existingById != null) {
-            if(current.getExpectedBytes() != null) {
-                if(!current.getExpectedBytes().equals(existingById.getBytes())) {
-                    throw conflict("invalid_completed_size", "existing file size does not match total_bytes");
-                }
-                completedObjectBytes(current);
-            }
-            return finalizeFileUpload(current, existingById);
+            return withFileLock(current, () -> recoverFileUpload(current, existingById));
         }
+        boolean objectExists = storageService.objectExists(current.getBucket(), current.getPath());
+        if(objectExists) {
+            return withFileLock(current, () -> finishCompletion(current, true, Collections.emptyList()));
+        }
+        List<StoragePart> uploaded = listStorageParts(current);
+        if(automatic && "PENDING".equals(current.getStatus()) && uploaded.size() < current.getExpectedParts()) {
+            return toUpload(current, null);
+        }
+        List<StoragePart> parts = validateParts(current, uploaded, op);
+        return withFileLock(current, () -> finishCompletion(current, false, parts));
+    }
+
+    private Upload recoverFileUpload(FileUploadDB current, FileDB existing) {
+        if(current.getExpectedBytes() != null) {
+            if(!current.getExpectedBytes().equals(existing.getBytes())) {
+                throw conflict("invalid_completed_size", "existing file size does not match total_bytes");
+            }
+            completedObjectBytes(current);
+        }
+        return finalizeFileUpload(current, existing);
+    }
+
+    private Upload finishCompletion(FileUploadDB current, boolean objectExists, List<StoragePart> parts) {
         if(fileService.exists(current.getSpaceCode(), current.getAncestorId(), current.getFilename())) {
             throw conflict("file_already_exists", "file already exists: " + current.getFilename());
         }
-        boolean objectExists = storageService.objectExists(current.getBucket(), current.getPath());
-        List<StoragePart> parts = objectExists ? null : (autoParts != null ? autoParts : validateParts(current, listStorageParts(current), op));
         Long finalBytes = objectExists ? completedObjectBytes(current) : null;
         if("PENDING".equals(current.getStatus())) {
-            boolean started = fileUploadRepo.startCompletion(uploadId, current.getExpectedParts(), current.getExpectedBytes());
+            boolean started = fileUploadRepo.startCompletion(current.getUploadId(), current.getExpectedParts(), current.getExpectedBytes());
             if(!started) {
                 throw conflict("upload_completing", "upload state changed while completing");
             }
@@ -346,6 +375,9 @@ public class UploadService {
 
     private List<StoragePart> validateParts(FileUploadDB session, List<StoragePart> parts, CompleteUploadOp op) {
         List<StoragePart> sorted = new ArrayList<>(parts == null ? Collections.emptyList() : parts);
+        if(sorted.isEmpty()) {
+            throw badRequest("invalid_parts", "no parts have been uploaded");
+        }
         Integer expectedParts = session.getExpectedParts();
         if(expectedParts != null && sorted.size() != expectedParts) {
             throw badRequest("invalid_parts", "uploaded part count " + sorted.size() + " does not match total_parts " + expectedParts);

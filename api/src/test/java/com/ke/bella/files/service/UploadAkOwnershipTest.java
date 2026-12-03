@@ -43,6 +43,8 @@ public class UploadAkOwnershipTest {
         FileUniquenessLock lock = mock(FileUniquenessLock.class);
         when(lock.executeWithLock(anyString(), anyString(), anyString(), anyLong(), any()))
                 .thenAnswer(invocation -> ((Supplier<?>) invocation.getArgument(4)).get());
+        when(lock.executeWithUploadLock(anyString(), anyBoolean(), any()))
+                .thenAnswer(invocation -> ((Supplier<?>) invocation.getArgument(2)).get());
         BucketConfig buckets = new BucketConfig();
         buckets.setPrivateBucket("private");
         ReflectionTestUtils.setField(service, "fileUploadRepo", repo);
