@@ -34,6 +34,7 @@ public class FileUploadRepo implements BaseRepo {
                 .set(FILE_UPLOAD.BUCKET, row.getBucket()).set(FILE_UPLOAD.PATH, row.getPath())
                 .set(FILE_UPLOAD.DECLARED_BYTES, row.getDeclaredBytes()).set(FILE_UPLOAD.STORAGE_UPLOAD_ID, row.getStorageUploadId())
                 .set(FILE_UPLOAD.AUTO_COMPLETE, row.getAutoComplete())
+                .set(FILE_UPLOAD.UPLOADED_PARTS, row.getUploadedParts() == null ? 0 : row.getUploadedParts())
                 .set(FILE_UPLOAD.ANCESTOR_ID, row.getAncestorId()).set(FILE_UPLOAD.METADATA, row.getMetadata())
                 .set(FILE_UPLOAD.DESCRIPTION, row.getDescription()).set(FILE_UPLOAD.CITIES, row.getCities())
                 .set(FILE_UPLOAD.TAGS, row.getTags()).set(FILE_UPLOAD.STATUS, row.getStatus())
@@ -60,6 +61,12 @@ public class FileUploadRepo implements BaseRepo {
                 .where(FILE_UPLOAD.UPLOAD_ID.eq(uploadId).and(FILE_UPLOAD.STATUS.eq("PENDING"))
                         .and(FILE_UPLOAD.EXPIRES_AT.ge(now))
                         .and(FILE_UPLOAD.EXPECTED_PARTS.isNull()).and(FILE_UPLOAD.EXPECTED_BYTES.isNull())).execute() == 1;
+    }
+
+    public void incrementUploadedParts(String uploadId) {
+        db.update(FILE_UPLOAD).set(FILE_UPLOAD.UPLOADED_PARTS, FILE_UPLOAD.UPLOADED_PARTS.plus(1))
+                .set(FILE_UPLOAD.MTIME, LocalDateTime.now())
+                .where(FILE_UPLOAD.UPLOAD_ID.eq(uploadId).and(FILE_UPLOAD.STATUS.eq("PENDING"))).execute();
     }
 
     public boolean startCompletion(String uploadId, Integer expectedParts, Long expectedBytes) {

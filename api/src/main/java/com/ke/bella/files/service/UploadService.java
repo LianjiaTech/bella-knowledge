@@ -118,6 +118,7 @@ public class UploadService {
         row.setDeclaredBytes(op.getBytes() == null ? UNDECLARED_BYTES : op.getBytes());
         row.setStorageUploadId(storageUploadId);
         row.setAutoComplete(op.isAutoComplete());
+        row.setUploadedParts(0);
         row.setAncestorId(StringUtils.defaultString(op.getAncestorId()));
         row.setMetadata(op.getMetadata());
         row.setDescription(StringUtils.defaultString(op.getDescription()));
@@ -152,6 +153,8 @@ public class UploadService {
         requirePending(session);
         String etag = storageService.uploadPart(session.getBucket(), session.getPath(), session.getStorageUploadId(),
                 op.getPartNumber(), inputStream, op.getContentLength());
+        // 重传也会累加，计数只用于判断是否值得尝试合并，真实片数仍以存储侧清单为准
+        fileUploadRepo.incrementUploadedParts(session.getUploadId());
         return toUploadPart(session.getUploadId(), op.getPartNumber(), op.getContentLength(), etag, LocalDateTime.now());
     }
 
@@ -228,7 +231,7 @@ public class UploadService {
             if("COMPLETED".equals(session.getStatus())) {
                 return toUpload(session, fileService.getFile(session.getFileId()));
             }
-            if(automatic && "PENDING".equals(session.getStatus()) && session.getExpectedParts() == null) {
+            if(automatic && "PENDING".equals(session.getStatus()) && !mayHaveAllParts(session)) {
                 return toUpload(session, null);
             }
             return fileUniquenessLock.executeWithUploadLock(uploadId, true,
@@ -237,11 +240,21 @@ public class UploadService {
             throw exception;
         } catch (IllegalStateException exception) {
             LOGGER.warn("Completion failed for {}", uploadId, exception);
-            throw conflict("upload_completion_failed", "completion failed; retry /complete");
+            throw new UploadException(500, "upload_completion_failed", "completion failed; retry /complete");
         } catch (RuntimeException exception) {
             LOGGER.error("Completion failed for {}", uploadId, exception);
             throw new UploadException(500, "upload_completion_failed", "completion failed; retry /complete");
         }
+    }
+
+    // 计数含重传，只作为跳过 ListParts 的快速门控；达到计数后再以存储侧清单为准
+    private boolean mayHaveAllParts(FileUploadDB session) {
+        Integer expectedParts = session.getExpectedParts();
+        if(expectedParts == null) {
+            return false;
+        }
+        Integer uploadedParts = session.getUploadedParts();
+        return (uploadedParts == null ? 0 : uploadedParts) >= expectedParts;
     }
 
     private Upload withFileLock(FileUploadDB session, Supplier<Upload> action) {
@@ -265,7 +278,8 @@ public class UploadService {
             return withFileLock(current, () -> finishCompletion(current, true, Collections.emptyList()));
         }
         List<StoragePart> uploaded = listStorageParts(current);
-        if(automatic && "PENDING".equals(current.getStatus()) && uploaded.size() < current.getExpectedParts()) {
+        Integer expectedParts = current.getExpectedParts();
+        if(automatic && "PENDING".equals(current.getStatus()) && (expectedParts == null || uploaded.size() < expectedParts)) {
             return toUpload(current, null);
         }
         List<StoragePart> parts = validateParts(current, uploaded, op);
@@ -340,8 +354,8 @@ public class UploadService {
     }
 
     public Upload cancel(String uploadId) {
-        FileUploadDB session = loadSession(uploadId);
-        return cancelPending(session);
+        loadSession(uploadId);
+        return fileUniquenessLock.executeWithUploadLock(uploadId, true, () -> cancelPending(loadSession(uploadId)));
     }
 
     private Upload cancelPending(FileUploadDB session) {

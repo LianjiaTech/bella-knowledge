@@ -106,7 +106,7 @@ public class RedisFileUniquenessLock implements FileUniquenessLock {
         RLock lock = exclusive ? sessionLock.writeLock() : sessionLock.readLock();
         try {
             if(!lock.tryLock(10, TimeUnit.SECONDS)) {
-                throw new UploadException(409, "upload_state_conflict", "upload is busy; retry the request");
+                throw new UploadException(409, "upload_busy", "upload is busy; retry the request");
             }
         } catch (InterruptedException exception) {
             Thread.currentThread().interrupt();

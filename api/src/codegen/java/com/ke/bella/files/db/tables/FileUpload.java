@@ -204,6 +204,11 @@ public class FileUpload extends TableImpl<FileUploadRecord> {
     public final TableField<FileUploadRecord, Long> EXPECTED_BYTES = createField(DSL.name("expected_bytes"), SQLDataType.BIGINT, this, "预期总大小");
 
     /**
+     * The column <code>file_upload.uploaded_parts</code>. 已写入的分片次数（含重传），用于自动完成快速门控
+     */
+    public final TableField<FileUploadRecord, Integer> UPLOADED_PARTS = createField(DSL.name("uploaded_parts"), SQLDataType.INTEGER.nullable(false).defaultValue(DSL.inline(0, SQLDataType.INTEGER)), this, "已写入的分片次数（含重传），用于自动完成快速门控");
+
+    /**
      * Create an aliased <code>file_upload</code> table reference
      */
     public FileUpload(String alias) {

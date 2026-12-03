@@ -45,6 +45,7 @@ public class FileUploadDB implements Serializable {
     private Boolean       autoComplete;
     private Integer       expectedParts;
     private Long          expectedBytes;
+    private Integer       uploadedParts;
 
     public FileUploadDB() {}
 
@@ -78,6 +79,7 @@ public class FileUploadDB implements Serializable {
         this.autoComplete = value.autoComplete;
         this.expectedParts = value.expectedParts;
         this.expectedBytes = value.expectedBytes;
+        this.uploadedParts = value.uploadedParts;
     }
 
     public FileUploadDB(
@@ -109,7 +111,8 @@ public class FileUploadDB implements Serializable {
         LocalDateTime mtime,
         Boolean       autoComplete,
         Integer       expectedParts,
-        Long          expectedBytes
+        Long          expectedBytes,
+        Integer       uploadedParts
     ) {
         this.id = id;
         this.uploadId = uploadId;
@@ -140,6 +143,7 @@ public class FileUploadDB implements Serializable {
         this.autoComplete = autoComplete;
         this.expectedParts = expectedParts;
         this.expectedBytes = expectedBytes;
+        this.uploadedParts = uploadedParts;
     }
 
     /**
@@ -548,6 +552,20 @@ public class FileUploadDB implements Serializable {
         this.expectedBytes = expectedBytes;
     }
 
+    /**
+     * Getter for <code>file_upload.uploaded_parts</code>. 已写入的分片次数（含重传），用于自动完成快速门控
+     */
+    public Integer getUploadedParts() {
+        return this.uploadedParts;
+    }
+
+    /**
+     * Setter for <code>file_upload.uploaded_parts</code>. 已写入的分片次数（含重传），用于自动完成快速门控
+     */
+    public void setUploadedParts(Integer uploadedParts) {
+        this.uploadedParts = uploadedParts;
+    }
+
     @Override
     public String toString() {
         StringBuilder sb = new StringBuilder("FileUploadDB (");
@@ -581,6 +599,7 @@ public class FileUploadDB implements Serializable {
         sb.append(", ").append(autoComplete);
         sb.append(", ").append(expectedParts);
         sb.append(", ").append(expectedBytes);
+        sb.append(", ").append(uploadedParts);
 
         sb.append(")");
         return sb.toString();

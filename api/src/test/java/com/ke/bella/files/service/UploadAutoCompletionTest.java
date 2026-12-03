@@ -77,12 +77,13 @@ public class UploadAutoCompletionTest {
     private final OpenAIFile file = OpenAIFile.builder().id("file-1").bytes(11L).build();
     private final ConcurrentSkipListMap<Integer, StoragePart> uploadedParts = new ConcurrentSkipListMap<>();
     private final CountDownLatch completionRequested = new CountDownLatch(1);
+    private FileUniquenessLock fileLock;
 
     @Before
     public void setup() throws Exception {
         setOperator();
         ReflectionTestUtils.setField(controller, "uploadService", service);
-        FileUniquenessLock fileLock = mock(FileUniquenessLock.class);
+        fileLock = mock(FileUniquenessLock.class);
         ReentrantReadWriteLock sessionLock = new ReentrantReadWriteLock();
         when(fileLock.executeWithUploadLock(eq(ID), anyBoolean(), any())).thenAnswer(call -> {
             boolean exclusive = call.getArgument(1);
@@ -123,6 +124,7 @@ public class UploadAutoCompletionTest {
         row.setStorageUploadId("multipart");
         row.setDeclaredBytes(UploadService.UNDECLARED_BYTES);
         row.setAutoComplete(true);
+        row.setUploadedParts(0);
         row.setStatus("PENDING");
         row.setCtime(LocalDateTime.now());
         row.setMtime(LocalDateTime.now());
@@ -132,6 +134,12 @@ public class UploadAutoCompletionTest {
                 return new FileUploadDB(row);
             }
         });
+        doAnswer(call -> {
+            synchronized (row) {
+                row.setUploadedParts((row.getUploadedParts() == null ? 0 : row.getUploadedParts()) + 1);
+            }
+            return null;
+        }).when(repo).incrementUploadedParts(ID);
         when(repo.recordCompletionMetadata(eq(ID), anyInt(), anyLong())).thenAnswer(call -> {
             row.setExpectedParts(call.getArgument(1));
             row.setExpectedBytes(call.getArgument(2));
@@ -272,6 +280,41 @@ public class UploadAutoCompletionTest {
     }
 
     @Test
+    public void partsUploadedOutOfOrderTriggerOneCompletionAttempt() {
+        metadata(3, 7L, 3, 2 * MIN + 7L);
+        assertNull(send(2, MIN).getUpload());
+        verify(storage, never()).listParts(anyString(), anyString(), anyString());
+        assertEquals(1L, completionRequested.getCount());
+
+        UploadPart first = send(1, MIN);
+
+        assertEquals("completed", first.getUploadStatus());
+        assertNotNull(first.getUpload());
+        verify(storage).listParts("bucket", "target", "multipart");
+        assertEquals("completed", service.get(ID).getStatus());
+    }
+
+    @Test
+    public void repeatedPartUploadsDoNotFinishBeforeEveryPartExists() {
+        row.setExpectedParts(2);
+        row.setExpectedBytes(MIN + 7L);
+        assertEquals("pending", send(1, MIN).getUploadStatus());
+        UploadPart retry = send(1, MIN);
+
+        assertEquals("pending", retry.getUploadStatus());
+        assertNull(retry.getUpload());
+        assertEquals("pending", service.get(ID).getStatus());
+        assertEquals("completed", send(2, 7L).getUploadStatus());
+    }
+
+    @Test
+    public void cancelTakesTheExclusiveUploadLock() {
+        assertEquals("cancelled", service.cancel(ID).getStatus());
+
+        verify(fileLock).executeWithUploadLock(eq(ID), eq(true), any());
+    }
+
+    @Test
     public void wrongPartSizesReturnSameErrorUntilAReplacementMakesThemValid() {
         send(1, 1L);
         assertSameCompletionError(() -> metadata(2, 7L, 2, MIN + 7L), "invalid_parts", 400);
@@ -332,6 +375,7 @@ public class UploadAutoCompletionTest {
                 .when(storage).listParts("bucket", "target", "multipart");
         UploadException error = assertThrows(UploadException.class, () -> metadata(1, 100L, 1, 100L));
         assertEquals("upload_completion_failed", error.getErrorCode());
+        assertEquals(500, error.getHttpStatus());
         assertNotNull(error.getPart());
         assertEquals("pending", service.get(ID).getStatus());
         assertEquals("completed", service.complete(ID, null).getStatus());
