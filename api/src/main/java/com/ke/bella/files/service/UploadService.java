@@ -12,7 +12,6 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
-import java.util.Objects;
 import java.util.function.Supplier;
 import java.util.stream.Collectors;
 
@@ -160,21 +159,10 @@ public class UploadService {
         return toUploadPart(session.getUploadId(), op.getPartNumber(), op.getContentLength(), etag, LocalDateTime.now());
     }
 
+    // 以首次提交的总量为准，之后携带不同值的分片被忽略；CAS 谓词保证并发下只有一次写入生效
     private void recordCompletionMetadata(FileUploadDB session, int parts, long bytes) {
-        String uploadId = session.getUploadId();
-        if(session.getExpectedParts() != null) {
-            requireMatchingMetadata(session, parts, bytes);
-            return;
-        }
-        // CAS 谓词已包含状态、有效期和“未记录”条件，失败后再重读给出具体错误
-        if(fileUploadRepo.recordCompletionMetadata(uploadId, parts, bytes)) {
-            return;
-        }
-        FileUploadDB current = loadSession(uploadId);
-        requirePending(current);
-        requireMatchingMetadata(current, parts, bytes);
-        if(current.getExpectedParts() == null) {
-            throw conflict("upload_state_conflict", "completion metadata could not be saved; retry the part");
+        if(session.getExpectedParts() == null) {
+            fileUploadRepo.recordCompletionMetadata(session.getUploadId(), parts, bytes);
         }
     }
 
@@ -198,13 +186,6 @@ public class UploadService {
             throw exception;
         }
         return part;
-    }
-
-    private void requireMatchingMetadata(FileUploadDB session, int parts, long bytes) {
-        if(session.getExpectedParts() != null
-                && (!Objects.equals(session.getExpectedParts(), parts) || !Objects.equals(session.getExpectedBytes(), bytes))) {
-            throw conflict("completion_metadata_conflict", "total_parts and total_bytes differ from the previously submitted values");
-        }
     }
 
     private UploadPart toUploadPart(String uploadId, int partNumber, long size, String etag, LocalDateTime timestamp) {

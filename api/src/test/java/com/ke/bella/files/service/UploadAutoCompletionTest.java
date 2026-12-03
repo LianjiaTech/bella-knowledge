@@ -256,7 +256,8 @@ public class UploadAutoCompletionTest {
         assertEquals(controller.complete(ID, null), completedPart.getUpload());
         assertSame(file, completedPart.getUpload().getFile());
         assertEquals("upload_state_conflict", assertThrows(UploadException.class, () -> metadata(1, 11L, 1, 11L)).getErrorCode());
-        assertEquals("completion_metadata_conflict", assertThrows(UploadException.class, () -> metadata(1, 11L, 1, 12L)).getErrorCode());
+        assertEquals("upload_state_conflict", assertThrows(UploadException.class, () -> metadata(1, 11L, 1, 12L)).getErrorCode());
+        assertEquals(Long.valueOf(11L), row.getExpectedBytes());
         verify(storage).uploadPart(eq("bucket"), eq("target"), eq("multipart"), eq(1), any(), eq(11L));
         verify(storage).completeMultipartUpload(eq("bucket"), eq("target"), eq("multipart"), anyList());
         verify(repo).bindFileId(ID, "file-1");
@@ -267,8 +268,10 @@ public class UploadAutoCompletionTest {
     public void firstPartCanDeclareMetadataAndLaterPartsCompleteInOrder() {
         metadata(1, MIN, 3, 2 * MIN + 7L);
         metadata(1, MIN, 3, 2 * MIN + 7L);
-        assertEquals("completion_metadata_conflict",
-                assertThrows(UploadException.class, () -> metadata(1, MIN, 3, 2 * MIN + 8L)).getErrorCode());
+        UploadPart ignored = metadata(1, MIN, 3, 2 * MIN + 8L);
+        assertEquals("pending", ignored.getUploadStatus());
+        assertEquals(Integer.valueOf(3), row.getExpectedParts());
+        assertEquals(Long.valueOf(2 * MIN + 7L), row.getExpectedBytes());
         assertNull(send(2, MIN).getUpload());
         assertEquals("pending", service.get(ID).getStatus());
         assertNull(service.get(ID).getFile());
