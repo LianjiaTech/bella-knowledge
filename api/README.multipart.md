@@ -2,7 +2,7 @@
 
 1. `POST /v1/uploads` 的 JSON 中设置 `auto_complete: true`。省略时默认关闭；原有客户端仍需调用 `/complete`。创建时的 `bytes` 可省略。
 2. 向 `POST /v1/uploads/{upload_id}/parts` 提交 multipart 表单。每个分片提交 `part_number` 和 `data`；客户端第一次知道总量时，可以在当前分片请求中附带 `total_parts` 和 `total_bytes`。两个字段必须同时提供，`total_parts` 在 1–10000 之间，`total_bytes` 必须为正、在系统上限以内，并与创建时声明的 `bytes` 一致（如已声明）。手动完成会话也可以提交这些字段，服务端会记录约束但不会自动合并。
-3. 分片请求成功时返回 `upload.part`，并通过 `upload_status` 返回上传会话状态。自动会话在总片数未知或已上传片数少于 `total_parts` 时等待。达到片数后，两个入口执行相同校验，要求片数恰好为 `total_parts`、编号连续、非末片至少 5 MiB、总字节数与 `total_bytes` 一致。
+3. 分片请求成功时返回 `upload.part`，并通过 `upload_status` 返回上传会话状态。启用自动完成的会话在返回 `completed` 时，分片响应还包含 `upload` 字段，其结构与 `/complete` 的响应一致，包含最终文件 `file`。自动会话在总片数未知或已上传片数少于 `total_parts` 时等待。达到片数后，两个入口执行相同校验，要求片数恰好为 `total_parts`、编号连续、非末片至少 5 MiB、总字节数与 `total_bytes` 一致。
 4. `GET /v1/uploads/{upload_id}` 返回 `Upload`。只有 `completed` 返回 `file`；`pending`、`completing`、`cancelled`、`expired` 不返回该字段。`expired` 是对过期 `pending` 的查询结果，不是新的数据库状态。
 
 `pending` 时可重传同一编号覆盖原分片；已提交的 `total_parts` 和 `total_bytes` 不能修改。分片可以并发上传，同一编号重试沿用对象存储的覆盖语义。完成操作等待在途分片写入结束，再读取分片清单。进入完成阶段后不再接受分片上传。

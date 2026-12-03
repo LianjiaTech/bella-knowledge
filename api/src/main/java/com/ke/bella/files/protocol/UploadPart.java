@@ -19,4 +19,5 @@ public class UploadPart {
     private Long size;
     private String etag;
     private String uploadStatus;
+    private Upload upload;
 }

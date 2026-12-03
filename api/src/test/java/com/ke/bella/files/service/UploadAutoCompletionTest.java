@@ -204,7 +204,7 @@ public class UploadAutoCompletionTest {
     @Test
     public void manualUploadStaysPendingAndRecordsCompletionMetadata() {
         row.setAutoComplete(false);
-        metadata(1, 11L, 1, 11L);
+        assertNull(metadata(1, 11L, 1, 11L).getUpload());
         assertEquals(Integer.valueOf(1), row.getExpectedParts());
         assertEquals(Long.valueOf(11L), row.getExpectedBytes());
         assertEquals("invalid_completion_metadata", assertThrows(UploadException.class,
@@ -245,7 +245,8 @@ public class UploadAutoCompletionTest {
         assertEquals("completed", completedPart.getUploadStatus());
         assertSame(file, service.get(ID).getFile());
         assertEquals("completed", service.get(ID).getStatus());
-        assertSame(file, service.complete(ID, null).getFile());
+        assertEquals(controller.complete(ID, null), completedPart.getUpload());
+        assertSame(file, completedPart.getUpload().getFile());
         assertEquals("upload_state_conflict", assertThrows(UploadException.class, () -> metadata(1, 11L, 1, 11L)).getErrorCode());
         assertEquals("completion_metadata_conflict", assertThrows(UploadException.class, () -> metadata(1, 11L, 1, 12L)).getErrorCode());
         verify(storage).uploadPart(eq("bucket"), eq("target"), eq("multipart"), eq(1), any(), eq(11L));
@@ -260,7 +261,7 @@ public class UploadAutoCompletionTest {
         metadata(1, MIN, 3, 2 * MIN + 7L);
         assertEquals("completion_metadata_conflict",
                 assertThrows(UploadException.class, () -> metadata(1, MIN, 3, 2 * MIN + 8L)).getErrorCode());
-        send(2, MIN);
+        assertNull(send(2, MIN).getUpload());
         assertEquals("pending", service.get(ID).getStatus());
         assertNull(service.get(ID).getFile());
         metadata(3, 7L, 3, 2 * MIN + 7L);
@@ -387,6 +388,7 @@ public class UploadAutoCompletionTest {
         UploadException error = assertThrows(UploadException.class, () -> metadata(1, 11L, 1, 11L));
         assertEquals("upload_completion_failed", error.getErrorCode());
         assertNotNull(error.getPart());
+        assertNull(error.getPart().getUpload());
         assertEquals("completing", error.getUploadStatus());
         assertEquals("completing", service.get(ID).getStatus());
         assertNull(service.get(ID).getFile());

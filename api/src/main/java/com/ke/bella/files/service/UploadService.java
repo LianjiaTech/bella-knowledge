@@ -178,6 +178,9 @@ public class UploadService {
         try {
             Upload upload = autoComplete ? complete(uploadId, null, true) : get(uploadId);
             part.setUploadStatus(upload.getStatus());
+            if(autoComplete && "completed".equals(upload.getStatus())) {
+                part.setUpload(upload);
+            }
         } catch (UploadException exception) {
             String status = null;
             try {
