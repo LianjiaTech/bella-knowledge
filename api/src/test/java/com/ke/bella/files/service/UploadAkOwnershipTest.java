@@ -43,6 +43,8 @@ public class UploadAkOwnershipTest {
         FileUniquenessLock lock = mock(FileUniquenessLock.class);
         when(lock.executeWithLock(anyString(), anyString(), anyString(), anyLong(), any()))
                 .thenAnswer(invocation -> ((Supplier<?>) invocation.getArgument(4)).get());
+        when(lock.executeWithUploadLock(anyString(), anyBoolean(), any()))
+                .thenAnswer(invocation -> ((Supplier<?>) invocation.getArgument(2)).get());
         BucketConfig buckets = new BucketConfig();
         buckets.setPrivateBucket("private");
         ReflectionTestUtils.setField(service, "fileUploadRepo", repo);
@@ -71,7 +73,7 @@ public class UploadAkOwnershipTest {
         session.setCtime(LocalDateTime.now());
         session.setExpiresAt(LocalDateTime.now().plusHours(1));
         when(repo.queryByUploadId("upload-1", "sp-a")).thenReturn(session);
-        when(repo.casStatus("upload-1", "PENDING", "COMPLETING")).thenReturn(true);
+        when(repo.startCompletion("upload-1", null, null)).thenReturn(true);
     }
 
     @After

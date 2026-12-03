@@ -42,6 +42,10 @@ public class FileUploadDB implements Serializable {
     private String        cuName;
     private LocalDateTime ctime;
     private LocalDateTime mtime;
+    private Boolean       autoComplete;
+    private Integer       expectedParts;
+    private Long          expectedBytes;
+    private Integer       uploadedParts;
 
     public FileUploadDB() {}
 
@@ -72,6 +76,10 @@ public class FileUploadDB implements Serializable {
         this.cuName = value.cuName;
         this.ctime = value.ctime;
         this.mtime = value.mtime;
+        this.autoComplete = value.autoComplete;
+        this.expectedParts = value.expectedParts;
+        this.expectedBytes = value.expectedBytes;
+        this.uploadedParts = value.uploadedParts;
     }
 
     public FileUploadDB(
@@ -100,7 +108,11 @@ public class FileUploadDB implements Serializable {
         Long          cuid,
         String        cuName,
         LocalDateTime ctime,
-        LocalDateTime mtime
+        LocalDateTime mtime,
+        Boolean       autoComplete,
+        Integer       expectedParts,
+        Long          expectedBytes,
+        Integer       uploadedParts
     ) {
         this.id = id;
         this.uploadId = uploadId;
@@ -128,6 +140,10 @@ public class FileUploadDB implements Serializable {
         this.cuName = cuName;
         this.ctime = ctime;
         this.mtime = mtime;
+        this.autoComplete = autoComplete;
+        this.expectedParts = expectedParts;
+        this.expectedBytes = expectedBytes;
+        this.uploadedParts = uploadedParts;
     }
 
     /**
@@ -494,6 +510,62 @@ public class FileUploadDB implements Serializable {
         this.mtime = mtime;
     }
 
+    /**
+     * Getter for <code>file_upload.auto_complete</code>. 是否自动完成
+     */
+    public Boolean getAutoComplete() {
+        return this.autoComplete;
+    }
+
+    /**
+     * Setter for <code>file_upload.auto_complete</code>. 是否自动完成
+     */
+    public void setAutoComplete(Boolean autoComplete) {
+        this.autoComplete = autoComplete;
+    }
+
+    /**
+     * Getter for <code>file_upload.expected_parts</code>. 预期分片数
+     */
+    public Integer getExpectedParts() {
+        return this.expectedParts;
+    }
+
+    /**
+     * Setter for <code>file_upload.expected_parts</code>. 预期分片数
+     */
+    public void setExpectedParts(Integer expectedParts) {
+        this.expectedParts = expectedParts;
+    }
+
+    /**
+     * Getter for <code>file_upload.expected_bytes</code>. 预期总大小
+     */
+    public Long getExpectedBytes() {
+        return this.expectedBytes;
+    }
+
+    /**
+     * Setter for <code>file_upload.expected_bytes</code>. 预期总大小
+     */
+    public void setExpectedBytes(Long expectedBytes) {
+        this.expectedBytes = expectedBytes;
+    }
+
+    /**
+     * Getter for <code>file_upload.uploaded_parts</code>. 已写入的分片次数（含重传），用于自动完成快速门控
+     */
+    public Integer getUploadedParts() {
+        return this.uploadedParts;
+    }
+
+    /**
+     * Setter for <code>file_upload.uploaded_parts</code>. 已写入的分片次数（含重传），用于自动完成快速门控
+     */
+    public void setUploadedParts(Integer uploadedParts) {
+        this.uploadedParts = uploadedParts;
+    }
+
     @Override
     public String toString() {
         StringBuilder sb = new StringBuilder("FileUploadDB (");
@@ -524,6 +596,10 @@ public class FileUploadDB implements Serializable {
         sb.append(", ").append(cuName);
         sb.append(", ").append(ctime);
         sb.append(", ").append(mtime);
+        sb.append(", ").append(autoComplete);
+        sb.append(", ").append(expectedParts);
+        sb.append(", ").append(expectedBytes);
+        sb.append(", ").append(uploadedParts);
 
         sb.append(")");
         return sb.toString();

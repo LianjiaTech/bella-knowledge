@@ -388,6 +388,62 @@ public class FileUploadRecord extends UpdatableRecordImpl<FileUploadRecord> {
     // Primary key information
     // -------------------------------------------------------------------------
 
+    /**
+     * Setter for <code>file_upload.auto_complete</code>. 是否自动完成
+     */
+    public void setAutoComplete(Boolean value) {
+        set(26, value);
+    }
+
+    /**
+     * Getter for <code>file_upload.auto_complete</code>. 是否自动完成
+     */
+    public Boolean getAutoComplete() {
+        return (Boolean) get(26);
+    }
+
+    /**
+     * Setter for <code>file_upload.expected_parts</code>. 预期分片数
+     */
+    public void setExpectedParts(Integer value) {
+        set(27, value);
+    }
+
+    /**
+     * Getter for <code>file_upload.expected_parts</code>. 预期分片数
+     */
+    public Integer getExpectedParts() {
+        return (Integer) get(27);
+    }
+
+    /**
+     * Setter for <code>file_upload.expected_bytes</code>. 预期总大小
+     */
+    public void setExpectedBytes(Long value) {
+        set(28, value);
+    }
+
+    /**
+     * Getter for <code>file_upload.expected_bytes</code>. 预期总大小
+     */
+    public Long getExpectedBytes() {
+        return (Long) get(28);
+    }
+
+    /**
+     * Setter for <code>file_upload.uploaded_parts</code>. 已写入的分片次数（含重传），用于自动完成快速门控
+     */
+    public void setUploadedParts(Integer value) {
+        set(29, value);
+    }
+
+    /**
+     * Getter for <code>file_upload.uploaded_parts</code>. 已写入的分片次数（含重传），用于自动完成快速门控
+     */
+    public Integer getUploadedParts() {
+        return (Integer) get(29);
+    }
+
     @Override
     public Record1<Long> key() {
         return (Record1) super.key();
@@ -407,7 +463,7 @@ public class FileUploadRecord extends UpdatableRecordImpl<FileUploadRecord> {
     /**
      * Create a detached, initialised FileUploadRecord
      */
-    public FileUploadRecord(Long id, String uploadId, String spaceCode, String akCode, String fileId, String filename, String extension, String purpose, String mimeType, String type, String charset, String bucket, String path, Long declaredBytes, String storageUploadId, String ancestorId, String metadata, String description, String cities, String tags, String status, LocalDateTime expiresAt, Long cuid, String cuName, LocalDateTime ctime, LocalDateTime mtime) {
+    public FileUploadRecord(Long id, String uploadId, String spaceCode, String akCode, String fileId, String filename, String extension, String purpose, String mimeType, String type, String charset, String bucket, String path, Long declaredBytes, String storageUploadId, String ancestorId, String metadata, String description, String cities, String tags, String status, LocalDateTime expiresAt, Long cuid, String cuName, LocalDateTime ctime, LocalDateTime mtime, Boolean autoComplete, Integer expectedParts, Long expectedBytes, Integer uploadedParts) {
         super(FileUpload.FILE_UPLOAD);
 
         setId(id);
@@ -436,5 +492,9 @@ public class FileUploadRecord extends UpdatableRecordImpl<FileUploadRecord> {
         setCuName(cuName);
         setCtime(ctime);
         setMtime(mtime);
+        setAutoComplete(autoComplete);
+        setExpectedParts(expectedParts);
+        setExpectedBytes(expectedBytes);
+        setUploadedParts(uploadedParts);
     }
 }

@@ -1,6 +1,7 @@
 package com.ke.bella.files.service.lock;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertThrows;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
@@ -17,6 +18,8 @@ import org.mockito.junit.MockitoJUnitRunner;
 import org.redisson.api.RLock;
 import org.redisson.api.RReadWriteLock;
 import org.redisson.api.RedissonClient;
+
+import com.ke.bella.files.protocol.UploadException;
 
 @RunWith(MockitoJUnitRunner.class)
 public class RedisFileUniquenessLockTest {
@@ -80,5 +83,31 @@ public class RedisFileUniquenessLockTest {
 
         verify(redissonClient, times(3)).getLock(key);
         verify(uniquenessLock, times(3)).tryLock(0, TIMEOUT_MS, TimeUnit.MILLISECONDS);
+    }
+
+    @Test
+    public void uploadLockTimeoutReportsBusyWithoutFailingTheUpload() throws Exception {
+        when(redissonClient.getReadWriteLock("file-api:file:upload:upload-1")).thenReturn(readWriteLock);
+        when(writeLock.tryLock(10, TimeUnit.SECONDS)).thenReturn(false);
+
+        UploadException error = assertThrows(UploadException.class,
+                () -> fileLock.executeWithUploadLock("upload-1", true, () -> "never"));
+
+        assertEquals("upload_busy", error.getErrorCode());
+        assertEquals(409, error.getHttpStatus());
+        verify(writeLock, never()).unlock();
+    }
+
+    @Test
+    public void uploadPartUsesReadLockAndCompletionUsesWriteLock() throws Exception {
+        when(redissonClient.getReadWriteLock("file-api:file:upload:upload-1")).thenReturn(readWriteLock);
+        when(readLock.tryLock(10, TimeUnit.SECONDS)).thenReturn(true);
+        when(writeLock.tryLock(10, TimeUnit.SECONDS)).thenReturn(true);
+
+        assertEquals("part", fileLock.executeWithUploadLock("upload-1", false, () -> "part"));
+        assertEquals("complete", fileLock.executeWithUploadLock("upload-1", true, () -> "complete"));
+
+        verify(readLock).unlock();
+        verify(writeLock).unlock();
     }
 }

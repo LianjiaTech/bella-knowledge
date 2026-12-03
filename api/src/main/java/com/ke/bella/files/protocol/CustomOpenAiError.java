@@ -15,4 +15,6 @@ import lombok.Setter;
 public class CustomOpenAiError extends OpenAiError {
     @JsonIgnore
     private int code;
+    private UploadPart part;
+    private String uploadStatus;
 }
