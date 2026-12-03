@@ -140,17 +140,18 @@ public class UploadService {
     }
 
     public UploadPart uploadPart(String uploadId, UploadPartOp op, InputStream inputStream) {
-        boolean autoComplete = Boolean.TRUE.equals(loadSession(uploadId).getAutoComplete());
-        UploadPart part = fileUniquenessLock.executeWithUploadLock(uploadId, false,
-                () -> storePart(loadSession(uploadId), op, inputStream));
-        return reportPartStatus(part, autoComplete);
-    }
-
-    private UploadPart storePart(FileUploadDB session, UploadPartOp op, InputStream inputStream) {
+        FileUploadDB session = loadSession(uploadId);
+        // 校验与元数据记录不依赖锁内状态，放在取锁之前，避免占用读锁和拖慢等待中的完成请求
         op.validate(isDeclared(session) ? session.getDeclaredBytes() : null, maxBytes);
         if(op.getTotalParts() != null) {
             recordCompletionMetadata(session, op.getTotalParts(), op.getTotalBytes());
         }
+        UploadPart part = fileUniquenessLock.executeWithUploadLock(uploadId, false,
+                () -> storePart(loadSession(uploadId), op, inputStream));
+        return reportPartStatus(part, Boolean.TRUE.equals(session.getAutoComplete()));
+    }
+
+    private UploadPart storePart(FileUploadDB session, UploadPartOp op, InputStream inputStream) {
         requirePending(session);
         String etag = storageService.uploadPart(session.getBucket(), session.getPath(), session.getStorageUploadId(),
                 op.getPartNumber(), inputStream, op.getContentLength());
@@ -161,11 +162,11 @@ public class UploadService {
 
     private void recordCompletionMetadata(FileUploadDB session, int parts, long bytes) {
         String uploadId = session.getUploadId();
-        requireMatchingMetadata(session, parts, bytes);
-        requirePending(session);
         if(session.getExpectedParts() != null) {
+            requireMatchingMetadata(session, parts, bytes);
             return;
         }
+        // CAS 谓词已包含状态、有效期和“未记录”条件，失败后再重读给出具体错误
         if(fileUploadRepo.recordCompletionMetadata(uploadId, parts, bytes)) {
             return;
         }
@@ -276,7 +277,7 @@ public class UploadService {
         }
         boolean objectExists = storageService.objectExists(current.getBucket(), current.getPath());
         if(objectExists) {
-            return withFileLock(current, () -> finishCompletion(current, true, Collections.emptyList()));
+            return withFileLock(current, () -> finishCompletion(current, null));
         }
         List<StoragePart> uploaded = listStorageParts(current);
         Integer expectedParts = current.getExpectedParts();
@@ -284,7 +285,7 @@ public class UploadService {
             return toUpload(current, null);
         }
         List<StoragePart> parts = validateParts(current, uploaded, op);
-        return withFileLock(current, () -> finishCompletion(current, false, parts));
+        return withFileLock(current, () -> finishCompletion(current, parts));
     }
 
     private Upload recoverFileUpload(FileUploadDB current, FileDB existing) {
@@ -297,18 +298,19 @@ public class UploadService {
         return finalizeFileUpload(current, existing);
     }
 
-    private Upload finishCompletion(FileUploadDB current, boolean objectExists, List<StoragePart> parts) {
+    // parts 为 null 表示对象已发布（崩溃恢复或合并在存储侧已完成），跳过合并直接校验大小
+    private Upload finishCompletion(FileUploadDB current, List<StoragePart> parts) {
         if(fileService.exists(current.getSpaceCode(), current.getAncestorId(), current.getFilename())) {
             throw conflict("file_already_exists", "file already exists: " + current.getFilename());
         }
-        Long finalBytes = objectExists ? completedObjectBytes(current) : null;
+        Long finalBytes = parts == null ? completedObjectBytes(current) : null;
         if(UploadStatus.PENDING.is(current.getStatus())) {
             boolean started = fileUploadRepo.startCompletion(current.getUploadId(), current.getExpectedParts(), current.getExpectedBytes());
             if(!started) {
                 throw conflict("upload_completing", "upload state changed while completing");
             }
         }
-        if(!objectExists) {
+        if(parts != null) {
             completeStorageUpload(current, parts);
             finalBytes = completedObjectBytes(current);
         }
