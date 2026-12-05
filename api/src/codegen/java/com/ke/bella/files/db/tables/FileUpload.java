@@ -189,6 +189,26 @@ public class FileUpload extends TableImpl<FileUploadRecord> {
     }
 
     /**
+     * The column <code>file_upload.auto_complete</code>. 是否自动完成
+     */
+    public final TableField<FileUploadRecord, Boolean> AUTO_COMPLETE = createField(DSL.name("auto_complete"), SQLDataType.BOOLEAN.nullable(false).defaultValue(DSL.inline(false, SQLDataType.BOOLEAN)), this, "是否自动完成");
+
+    /**
+     * The column <code>file_upload.expected_parts</code>. 预期分片数
+     */
+    public final TableField<FileUploadRecord, Integer> EXPECTED_PARTS = createField(DSL.name("expected_parts"), SQLDataType.INTEGER, this, "预期分片数");
+
+    /**
+     * The column <code>file_upload.expected_bytes</code>. 预期总大小
+     */
+    public final TableField<FileUploadRecord, Long> EXPECTED_BYTES = createField(DSL.name("expected_bytes"), SQLDataType.BIGINT, this, "预期总大小");
+
+    /**
+     * The column <code>file_upload.uploaded_parts</code>. 已写入的分片次数（含重传），用于自动完成快速门控
+     */
+    public final TableField<FileUploadRecord, Integer> UPLOADED_PARTS = createField(DSL.name("uploaded_parts"), SQLDataType.INTEGER.nullable(false).defaultValue(DSL.inline(0, SQLDataType.INTEGER)), this, "已写入的分片次数（含重传），用于自动完成快速门控");
+
+    /**
      * Create an aliased <code>file_upload</code> table reference
      */
     public FileUpload(String alias) {

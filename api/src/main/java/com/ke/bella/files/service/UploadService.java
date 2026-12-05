@@ -10,7 +10,9 @@ import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
+import java.util.function.Supplier;
 import java.util.stream.Collectors;
 
 import org.apache.commons.lang3.StringUtils;
@@ -27,11 +29,13 @@ import com.ke.bella.files.db.tables.pojos.FileUploadDB;
 import com.ke.bella.files.enums.FilePurpose;
 import com.ke.bella.files.enums.FileType;
 import com.ke.bella.files.enums.NodeType;
+import com.ke.bella.files.enums.UploadStatus;
 import com.ke.bella.files.protocol.OpenAIFile;
 import com.ke.bella.files.protocol.Upload;
 import com.ke.bella.files.protocol.UploadException;
 import com.ke.bella.files.protocol.UploadOps.CompleteUploadOp;
 import com.ke.bella.files.protocol.UploadOps.CreateUploadOp;
+import com.ke.bella.files.protocol.UploadOps.UploadPartOp;
 import com.ke.bella.files.protocol.UploadPart;
 import com.ke.bella.files.service.lock.FileUniquenessLock;
 import com.ke.bella.files.service.storage.StoragePart;
@@ -47,8 +51,6 @@ import lombok.extern.slf4j.Slf4j;
 @Service
 public class UploadService {
     public static final long PART_SIZE_MIN = 5L * 1024 * 1024;
-    public static final long PART_SIZE_MAX = 5L * 1024 * 1024 * 1024;
-    public static final int MAX_PARTS = 10000;
     // declared_bytes 列非空，未声明大小的会话用 -1 占位
     public static final long UNDECLARED_BYTES = -1L;
     private static final long FILE_LOCK_TIMEOUT_MS = 10000L;
@@ -115,12 +117,14 @@ public class UploadService {
         row.setPath(path);
         row.setDeclaredBytes(op.getBytes() == null ? UNDECLARED_BYTES : op.getBytes());
         row.setStorageUploadId(storageUploadId);
+        row.setAutoComplete(op.isAutoComplete());
+        row.setUploadedParts(0);
         row.setAncestorId(StringUtils.defaultString(op.getAncestorId()));
         row.setMetadata(op.getMetadata());
         row.setDescription(StringUtils.defaultString(op.getDescription()));
         row.setCities(op.getCities() == null ? "" : JsonUtils.toJson(op.getCities()));
         row.setTags(op.getTags() == null ? "" : JsonUtils.toJson(op.getTags()));
-        row.setStatus("PENDING");
+        row.setStatus(UploadStatus.PENDING.getValue());
         row.setExpiresAt(LocalDateTime.now().plusHours(sessionTtlHours));
         try {
             return toUpload(fileUploadRepo.insert(row), null);
@@ -134,83 +138,219 @@ public class UploadService {
         }
     }
 
-    public UploadPart uploadPart(String uploadId, int partNumber, InputStream inputStream, long contentLength) {
+    public UploadPart uploadPart(String uploadId, UploadPartOp op, InputStream inputStream) {
         FileUploadDB session = loadSession(uploadId);
+        // 校验与元数据记录不依赖锁内状态，放在取锁之前，避免占用读锁和拖慢等待中的完成请求
+        op.validate(isDeclared(session) ? session.getDeclaredBytes() : null, maxBytes);
+        if(op.getTotalParts() != null) {
+            recordCompletionMetadata(session, op.getTotalParts(), op.getTotalBytes());
+        }
+        UploadPart part = fileUniquenessLock.executeWithUploadLock(uploadId, false,
+                () -> storePart(loadSession(uploadId), op, inputStream));
+        return reportPartStatus(part, Boolean.TRUE.equals(session.getAutoComplete()));
+    }
+
+    private UploadPart storePart(FileUploadDB session, UploadPartOp op, InputStream inputStream) {
         requirePending(session);
-        if(partNumber < 1 || partNumber > MAX_PARTS) {
-            throw badRequest("invalid_part_number", "part_number must be between 1 and " + MAX_PARTS);
+        String etag = storageService.uploadPart(session.getBucket(), session.getPath(), session.getStorageUploadId(),
+                op.getPartNumber(), inputStream, op.getContentLength());
+        // 重传也会累加，计数只用于判断是否值得尝试合并，真实片数仍以存储侧清单为准
+        fileUploadRepo.incrementUploadedParts(session.getUploadId());
+        return toUploadPart(session.getUploadId(), op.getPartNumber(), op.getContentLength(), etag, LocalDateTime.now());
+    }
+
+    // 以首次提交的总量为准，之后携带不同值的分片被忽略；CAS 谓词保证并发下只有一次写入生效
+    private void recordCompletionMetadata(FileUploadDB session, int parts, long bytes) {
+        if(session.getExpectedParts() == null) {
+            fileUploadRepo.recordCompletionMetadata(session.getUploadId(), parts, bytes);
         }
-        if(contentLength <= 0 || contentLength > PART_SIZE_MAX) {
-            throw badRequest("invalid_part_size", "part size must be between 1 and " + PART_SIZE_MAX);
+    }
+
+    private UploadPart reportPartStatus(UploadPart part, boolean autoComplete) {
+        String uploadId = part.getUploadId();
+        try {
+            Upload upload = autoComplete ? complete(uploadId, null, true) : get(uploadId);
+            part.setUploadStatus(upload.getStatus());
+            if(autoComplete && "completed".equals(upload.getStatus())) {
+                part.setUpload(upload);
+            }
+        } catch (UploadException exception) {
+            String status = null;
+            try {
+                status = get(uploadId).getStatus();
+            } catch (RuntimeException statusError) {
+                exception.addSuppressed(statusError);
+            }
+            part.setUploadStatus(status);
+            exception.attachUploadPart(part, status);
+            throw exception;
         }
-        String etag = normalizeEtag(storageService.uploadPart(session.getBucket(), session.getPath(), session.getStorageUploadId(), partNumber,
-                inputStream, contentLength));
-        return UploadPart.builder().id(partId(partNumber, etag)).uploadId(uploadId).createdAt(epochSeconds(LocalDateTime.now()))
-                .partNumber(partNumber).size(contentLength).etag(etag).build();
+        return part;
+    }
+
+    private UploadPart toUploadPart(String uploadId, int partNumber, long size, String etag, LocalDateTime timestamp) {
+        UploadPart part = toUploadPart(uploadId, partNumber, size, etag);
+        part.setCreatedAt(epochSeconds(timestamp));
+        return part;
+    }
+
+    private UploadPart toUploadPart(String uploadId, int partNumber, long size, String etag) {
+        String normalized = normalizeEtag(etag);
+        return UploadPart.builder().id(partId(partNumber, normalized)).uploadId(uploadId)
+                .partNumber(partNumber).size(size).etag(normalized).build();
+    }
+
+    public Upload get(String uploadId) {
+        FileUploadDB session = findSession(uploadId);
+        OpenAIFile file = UploadStatus.COMPLETED.is(session.getStatus()) ? fileService.getFile(session.getFileId()) : null;
+        Upload upload = toUpload(session, file);
+        if(isExpired(session)) {
+            upload.setStatus("expired");
+        }
+        return upload;
     }
 
     public Upload complete(String uploadId, CompleteUploadOp op) {
-        FileUploadDB session = loadSession(uploadId);
-        if("COMPLETED".equals(session.getStatus())) {
-            return toUpload(session, fileService.getFile(session.getFileId()));
+        return complete(uploadId, op, false);
+    }
+
+    private Upload complete(String uploadId, CompleteUploadOp op, boolean automatic) {
+        try {
+            FileUploadDB session = loadSession(uploadId);
+            if(UploadStatus.COMPLETED.is(session.getStatus())) {
+                return toUpload(session, fileService.getFile(session.getFileId()));
+            }
+            if(automatic && UploadStatus.PENDING.is(session.getStatus()) && !mayHaveAllParts(session)) {
+                return toUpload(session, null);
+            }
+            return fileUniquenessLock.executeWithUploadLock(uploadId, true,
+                    () -> completeLocked(loadSession(uploadId), op, automatic));
+        } catch (UploadException exception) {
+            throw exception;
+        } catch (RuntimeException exception) {
+            LOGGER.error("Completion failed for {}", uploadId, exception);
+            throw new UploadException(500, "upload_completion_failed", "completion failed; retry /complete");
         }
-        return fileUniquenessLock.executeWithLock(session.getSpaceCode(), session.getAncestorId(), session.getFilename(), FILE_LOCK_TIMEOUT_MS, () -> {
-            FileUploadDB current = loadSession(uploadId);
-            if("COMPLETED".equals(current.getStatus())) {
-                return toUpload(current, fileService.getFile(current.getFileId()));
+    }
+
+    // 计数含重传，只作为跳过 ListParts 的快速门控；达到计数后再以存储侧清单为准
+    private boolean mayHaveAllParts(FileUploadDB session) {
+        Integer expectedParts = session.getExpectedParts();
+        Integer uploadedParts = session.getUploadedParts();
+        return expectedParts != null && (uploadedParts == null ? 0 : uploadedParts) >= expectedParts;
+    }
+
+    private Upload withFileLock(FileUploadDB session, Supplier<Upload> action) {
+        return fileUniquenessLock.executeWithLock(session.getSpaceCode(), session.getAncestorId(), session.getFilename(),
+                FILE_LOCK_TIMEOUT_MS, action);
+    }
+
+    private Upload completeLocked(FileUploadDB current, CompleteUploadOp op, boolean automatic) {
+        if(UploadStatus.COMPLETED.is(current.getStatus())) {
+            return toUpload(current, fileService.getFile(current.getFileId()));
+        }
+        if(!UploadStatus.PENDING.is(current.getStatus()) && !UploadStatus.COMPLETING.is(current.getStatus())) {
+            throw conflict("upload_state_conflict", "upload cannot be completed in state " + current.getStatus());
+        }
+        FileDB existingById = getFileIfPresent(current.getFileId());
+        if(existingById != null) {
+            return withFileLock(current, () -> recoverFileUpload(current, existingById));
+        }
+        boolean objectExists = storageService.objectExists(current.getBucket(), current.getPath());
+        if(objectExists) {
+            return withFileLock(current, () -> finishCompletion(current, null));
+        }
+        List<StoragePart> uploaded = listStorageParts(current);
+        Integer expectedParts = current.getExpectedParts();
+        if(automatic && UploadStatus.PENDING.is(current.getStatus()) && (expectedParts == null || uploaded.size() < expectedParts)) {
+            return toUpload(current, null);
+        }
+        List<StoragePart> parts = validateParts(current, uploaded, op);
+        return withFileLock(current, () -> finishCompletion(current, parts));
+    }
+
+    private Upload recoverFileUpload(FileUploadDB current, FileDB existing) {
+        if(current.getExpectedBytes() != null) {
+            if(!current.getExpectedBytes().equals(existing.getBytes())) {
+                throw conflict("invalid_completed_size", "existing file size does not match total_bytes");
             }
-            FileDB existingById = getFileIfPresent(current.getFileId());
-            if(existingById != null) {
-                OpenAIFile file = fileService.finalizeFileUpload(existingById, current.getMetadata());
-                fileUploadRepo.bindFileId(uploadId, current.getFileId());
-                current.setStatus("COMPLETED");
-                return toUpload(current, file);
-            }
-            if(!"PENDING".equals(current.getStatus()) && !"COMPLETING".equals(current.getStatus())) {
-                throw conflict("upload_state_conflict", "upload cannot be completed in state " + current.getStatus());
-            }
-            if(fileService.exists(current.getSpaceCode(), current.getAncestorId(), current.getFilename())) {
-                throw conflict("file_already_exists", "file already exists: " + current.getFilename());
-            }
-            if(!storageService.objectExists(current.getBucket(), current.getPath())) {
-                List<StoragePart> parts = validateParts(current,
-                        storageService.listParts(current.getBucket(), current.getPath(), current.getStorageUploadId()), op);
-                if("PENDING".equals(current.getStatus()) && !fileUploadRepo.casStatus(uploadId, "PENDING", "COMPLETING")) {
-                    throw conflict("upload_completing", "upload state changed while completing");
-                }
-                try {
-                    storageService.completeMultipartUpload(current.getBucket(), current.getPath(), current.getStorageUploadId(), parts);
-                } catch (Exception e) {
-                    if(!storageService.objectExists(current.getBucket(), current.getPath())) {
-                        throw e;
-                    }
-                    LOGGER.warn("Multipart completion returned an error but target object exists, continuing upload recovery: {}", uploadId, e);
-                }
-            } else if("PENDING".equals(current.getStatus()) && !fileUploadRepo.casStatus(uploadId, "PENDING", "COMPLETING")) {
+            completedObjectBytes(current);
+        }
+        return finalizeFileUpload(current, existing);
+    }
+
+    // parts 为 null 表示对象已发布（崩溃恢复或合并在存储侧已完成），跳过合并直接校验大小
+    private Upload finishCompletion(FileUploadDB current, List<StoragePart> parts) {
+        if(fileService.exists(current.getSpaceCode(), current.getAncestorId(), current.getFilename())) {
+            throw conflict("file_already_exists", "file already exists: " + current.getFilename());
+        }
+        Long finalBytes = parts == null ? completedObjectBytes(current) : null;
+        if(UploadStatus.PENDING.is(current.getStatus())) {
+            boolean started = fileUploadRepo.startCompletion(current.getUploadId(), current.getExpectedParts(), current.getExpectedBytes());
+            if(!started) {
                 throw conflict("upload_completing", "upload state changed while completing");
             }
-            // 未声明大小时以存储侧的实际对象大小落库
-            long finalBytes = isDeclared(current) ? current.getDeclaredBytes() : storageService.objectSize(current.getBucket(), current.getPath());
-            FileService.FileUploadContext fileContext = fileService.createFileWithId(current.getSpaceCode(), current.getFileId(), current.getBucket(),
-                    current.getPath(), current.getFilename(), finalBytes, current.getPurpose(), current.getMetadata(), current.getMimeType(),
-                    current.getType(), current.getExtension(), emptyToNull(current.getAncestorId()), current.getDescription(),
-                    jsonList(current.getCities()), jsonList(current.getTags()));
-            OpenAIFile file = fileService.finalizeFileUpload(fileContext.getFileDB(), current.getMetadata());
-            fileUploadRepo.bindFileId(uploadId, current.getFileId());
-            current.setStatus("COMPLETED");
-            return toUpload(current, file);
-        });
+        }
+        if(parts != null) {
+            completeStorageUpload(current, parts);
+            finalBytes = completedObjectBytes(current);
+        }
+        FileService.FileUploadContext fileContext = fileService.createFileWithId(current.getSpaceCode(), current.getFileId(), current.getBucket(),
+                current.getPath(), current.getFilename(), finalBytes, current.getPurpose(), current.getMetadata(), current.getMimeType(),
+                current.getType(), current.getExtension(), emptyToNull(current.getAncestorId()), current.getDescription(),
+                jsonList(current.getCities()), jsonList(current.getTags()));
+        return finalizeFileUpload(current, fileContext.getFileDB());
+    }
+
+    private long completedObjectBytes(FileUploadDB session) {
+        Long expectedBytes = session.getExpectedBytes();
+        if(expectedBytes == null && isDeclared(session)) {
+            return session.getDeclaredBytes();
+        }
+        long actualBytes = storageService.objectSize(session.getBucket(), session.getPath());
+        if(expectedBytes != null && actualBytes != expectedBytes) {
+            throw conflict("invalid_completed_size", "completed object size does not match total_bytes");
+        }
+        return actualBytes;
+    }
+
+    private List<StoragePart> listStorageParts(FileUploadDB session) {
+        return storageService.listParts(session.getBucket(), session.getPath(), session.getStorageUploadId());
+    }
+
+    private void completeStorageUpload(FileUploadDB session, List<StoragePart> parts) {
+        try {
+            storageService.completeMultipartUpload(session.getBucket(), session.getPath(), session.getStorageUploadId(), parts);
+        } catch (RuntimeException exception) {
+            if(!storageService.objectExists(session.getBucket(), session.getPath())) {
+                throw exception;
+            }
+            LOGGER.warn("Multipart completion returned an error but target object exists, continuing upload recovery: {}",
+                    session.getUploadId(), exception);
+        }
+    }
+
+    private Upload finalizeFileUpload(FileUploadDB session, FileDB fileDB) {
+        OpenAIFile file = fileService.finalizeFileUpload(fileDB, session.getMetadata());
+        fileUploadRepo.bindFileId(session.getUploadId(), session.getFileId());
+        session.setStatus(UploadStatus.COMPLETED.getValue());
+        return toUpload(session, file);
     }
 
     public Upload cancel(String uploadId) {
-        FileUploadDB session = loadSession(uploadId);
-        if("CANCELLED".equals(session.getStatus())) {
+        loadSession(uploadId);
+        return fileUniquenessLock.executeWithUploadLock(uploadId, true, () -> cancelPending(loadSession(uploadId)));
+    }
+
+    private Upload cancelPending(FileUploadDB session) {
+        String uploadId = session.getUploadId();
+        if(UploadStatus.CANCELLED.is(session.getStatus())) {
             return toUpload(session, null);
         }
-        if("COMPLETED".equals(session.getStatus())) {
+        if(UploadStatus.COMPLETED.is(session.getStatus())) {
             throw badRequest("upload_completed", "completed upload cannot be cancelled");
         }
-        if(!fileUploadRepo.casStatus(uploadId, "PENDING", "CANCELLED")) {
+        if(!fileUploadRepo.casStatus(uploadId, UploadStatus.PENDING.getValue(), UploadStatus.CANCELLED.getValue())) {
             throw conflict("upload_state_conflict", "upload cannot be cancelled in state " + session.getStatus());
         }
         try {
@@ -218,7 +358,7 @@ public class UploadService {
         } catch (Exception e) {
             LOGGER.warn("Failed to abort multipart upload {}, lifecycle rule will clean it up", uploadId, e);
         }
-        session.setStatus("CANCELLED");
+        session.setStatus(UploadStatus.CANCELLED.getValue());
         return toUpload(session, null);
     }
 
@@ -226,16 +366,19 @@ public class UploadService {
         FileUploadDB session = loadSession(uploadId);
         requirePending(session);
         return storageService.listParts(session.getBucket(), session.getPath(), session.getStorageUploadId()).stream()
-                .map(part -> {
-                    String etag = normalizeEtag(part.getEtag());
-                    return UploadPart.builder().id(partId(part.getPartNumber(), etag)).uploadId(uploadId)
-                            .partNumber(part.getPartNumber()).size(part.getSize()).etag(etag).build();
-                })
+                .map(part -> toUploadPart(uploadId, part.getPartNumber(), part.getSize(), part.getEtag()))
                 .collect(Collectors.toList());
     }
 
     private List<StoragePart> validateParts(FileUploadDB session, List<StoragePart> parts, CompleteUploadOp op) {
         List<StoragePart> sorted = new ArrayList<>(parts == null ? Collections.emptyList() : parts);
+        if(sorted.isEmpty()) {
+            throw badRequest("invalid_parts", "no parts have been uploaded");
+        }
+        Integer expectedParts = session.getExpectedParts();
+        if(expectedParts != null && sorted.size() != expectedParts) {
+            throw badRequest("invalid_parts", "uploaded part count " + sorted.size() + " does not match total_parts " + expectedParts);
+        }
         sorted.sort(Comparator.comparingInt(StoragePart::getPartNumber));
         long total = 0;
         for (int index = 0; index < sorted.size(); index++) {
@@ -249,7 +392,14 @@ public class UploadService {
                 throw badRequest("invalid_parts",
                         "part " + part.getPartNumber() + " size " + part.getSize() + " is below the minimum of " + PART_SIZE_MIN);
             }
+            if(expectedParts != null && StringUtils.isEmpty(normalizeEtag(part.getEtag()))) {
+                throw badRequest("invalid_parts", "missing ETag for part_number " + expected);
+            }
             total += part.getSize();
+        }
+        Long expectedBytes = session.getExpectedBytes();
+        if(expectedBytes != null && total != expectedBytes) {
+            throw badRequest("invalid_parts", "uploaded bytes " + total + " does not match total_bytes " + expectedBytes);
         }
         if(isDeclared(session)) {
             if(total != session.getDeclaredBytes()) {
@@ -260,42 +410,54 @@ public class UploadService {
             throw badRequest("invalid_parts", "uploaded bytes " + total + " exceeds the maximum of " + maxBytes);
         }
         if(op != null && op.getPartIds() != null) {
-            Map<Integer, String> expected = new HashMap<>();
-            op.getPartIds().forEach(id -> {
-                ParsedPartId parsed = parsePartId(id);
-                expected.put(parsed.partNumber, parsed.etag);
-            });
-            for (StoragePart part : sorted) {
-                String etag = expected.get(part.getPartNumber());
-                if(etag == null || !normalizeEtag(part.getEtag()).equals(etag)) {
-                    throw badRequest("invalid_parts", "part_id mismatch for part_number " + part.getPartNumber());
-                }
-            }
-            if(expected.size() != sorted.size()) {
-                throw badRequest("invalid_parts", "part_ids count does not match uploaded parts");
-            }
+            validatePartIds(sorted, op.getPartIds());
         }
         return sorted;
     }
 
-    private FileUploadDB loadSession(String uploadId) {
-        FileUploadDB session = fileUploadRepo.queryByUploadId(uploadId, BellaContextHelper.getOperateSpaceCode());
-        if(session == null) {
-            throw new UploadException(404, "upload_not_found", "upload not found: " + uploadId);
+    private void validatePartIds(List<StoragePart> parts, List<String> partIds) {
+        Map<Integer, String> expected = new HashMap<>();
+        partIds.forEach(id -> {
+            ParsedPartId parsed = parsePartId(id);
+            expected.put(parsed.partNumber, parsed.etag);
+        });
+        for (StoragePart part : parts) {
+            String etag = expected.get(part.getPartNumber());
+            if(etag == null || !normalizeEtag(part.getEtag()).equals(etag)) {
+                throw badRequest("invalid_parts", "part_id mismatch for part_number " + part.getPartNumber());
+            }
         }
-        // 过期仅拦截 PENDING；COMPLETING 必须允许 complete 重试，这是崩溃后唯一的恢复路径（没有清理任务）
-        if("PENDING".equals(session.getStatus()) && session.getExpiresAt().isBefore(LocalDateTime.now())) {
+        if(expected.size() != parts.size()) {
+            throw badRequest("invalid_parts", "part_ids count does not match uploaded parts");
+        }
+    }
+
+    public FileUploadDB loadSession(String uploadId) {
+        FileUploadDB session = findSession(uploadId);
+        if(isExpired(session)) {
             throw badRequest("upload_expired", "upload has expired: " + uploadId);
         }
         return session;
     }
 
-    private boolean isDeclared(FileUploadDB session) {
+    private FileUploadDB findSession(String uploadId) {
+        FileUploadDB session = fileUploadRepo.queryByUploadId(uploadId, BellaContextHelper.getOperateSpaceCode());
+        if(session == null) {
+            throw new UploadException(404, "upload_not_found", "upload not found: " + uploadId);
+        }
+        return session;
+    }
+
+    private boolean isExpired(FileUploadDB session) {
+        return UploadStatus.PENDING.is(session.getStatus()) && session.getExpiresAt().isBefore(LocalDateTime.now());
+    }
+
+    public static boolean isDeclared(FileUploadDB session) {
         return session.getDeclaredBytes() != null && session.getDeclaredBytes() >= 0;
     }
 
     private void requirePending(FileUploadDB session) {
-        if(!"PENDING".equals(session.getStatus())) {
+        if(!UploadStatus.PENDING.is(session.getStatus())) {
             throw conflict("upload_state_conflict", "upload is in state " + session.getStatus());
         }
     }
@@ -315,9 +477,9 @@ public class UploadService {
     private Upload toUpload(FileUploadDB session, OpenAIFile file) {
         Long bytes = isDeclared(session) ? session.getDeclaredBytes() : (file == null ? null : file.getBytes());
         return Upload.builder().id(session.getUploadId()).filename(session.getFilename()).purpose(session.getPurpose())
-                .bytes(bytes).status(session.getStatus().toLowerCase())
+                .bytes(bytes).status(session.getStatus().toLowerCase(Locale.ROOT))
                 .createdAt(epochSeconds(session.getCtime())).expiresAt(epochSeconds(session.getExpiresAt())).file(file)
-                .partSizeMin(PART_SIZE_MIN).partSizeMax(PART_SIZE_MAX).maxParts(MAX_PARTS).build();
+                .partSizeMin(PART_SIZE_MIN).partSizeMax(UploadPartOp.PART_SIZE_MAX).maxParts(UploadPartOp.MAX_PARTS).build();
     }
 
     private long epochSeconds(LocalDateTime value) {

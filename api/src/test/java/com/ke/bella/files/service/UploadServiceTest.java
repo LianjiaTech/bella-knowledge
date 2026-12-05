@@ -2,6 +2,9 @@ package com.ke.bella.files.service;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertThrows;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyBoolean;
+import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
@@ -9,6 +12,7 @@ import java.time.LocalDateTime;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
+import java.util.function.Supplier;
 
 import org.junit.After;
 import org.junit.Before;
@@ -20,6 +24,7 @@ import com.ke.bella.files.db.tables.pojos.FileUploadDB;
 import com.ke.bella.files.protocol.Upload;
 import com.ke.bella.files.protocol.UploadException;
 import com.ke.bella.files.protocol.UploadOps.CompleteUploadOp;
+import com.ke.bella.files.service.lock.FileUniquenessLock;
 import com.ke.bella.files.service.storage.StoragePart;
 import com.ke.bella.openapi.BellaContext;
 import com.ke.bella.openapi.Operator;
@@ -36,6 +41,10 @@ public class UploadServiceTest {
         uploadService = new UploadService();
         fileUploadRepo = mock(FileUploadRepo.class);
         ReflectionTestUtils.setField(uploadService, "fileUploadRepo", fileUploadRepo);
+        FileUniquenessLock lock = mock(FileUniquenessLock.class);
+        when(lock.executeWithUploadLock(anyString(), anyBoolean(), any()))
+                .thenAnswer(invocation -> ((Supplier<?>) invocation.getArgument(2)).get());
+        ReflectionTestUtils.setField(uploadService, "fileUniquenessLock", lock);
         session = new FileUploadDB();
         session.setDeclaredBytes(11L);
         BellaContext.setOperator(Operator.builder().userId(1L).userName("tester").spaceCode(SPACE_CODE).build());

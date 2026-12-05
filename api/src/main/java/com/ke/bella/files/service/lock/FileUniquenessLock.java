@@ -11,6 +11,8 @@ public interface FileUniquenessLock {
     <T> T executeWithLock(String spaceCode, String ancestorId, String filename,
             long timeoutMs, Supplier<T> action);
 
+    <T> T executeWithUploadLock(String uploadId, boolean exclusive, Supplier<T> action);
+
     <T> T executeWithMoveLock(String spaceCode, boolean directory,
             long timeoutMs, Supplier<T> action);
 }

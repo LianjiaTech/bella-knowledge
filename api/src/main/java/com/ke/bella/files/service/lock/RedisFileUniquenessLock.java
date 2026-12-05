@@ -12,6 +12,8 @@ import org.redisson.api.RedissonClient;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
+import com.ke.bella.files.protocol.UploadException;
+
 import lombok.extern.slf4j.Slf4j;
 
 @Component
@@ -20,6 +22,7 @@ public class RedisFileUniquenessLock implements FileUniquenessLock {
 
     private static final String LOCK_PREFIX = "file-api:file:uniqueness:";
     private static final String MOVE_LOCK_PREFIX = "file-api:file:move:";
+    private static final String UPLOAD_LOCK_PREFIX = "file-api:file:upload:";
 
     @Autowired
     private RedissonClient redissonClient;
@@ -94,6 +97,25 @@ public class RedisFileUniquenessLock implements FileUniquenessLock {
                 lock.unlock();
                 LOGGER.debug("Released lock in executeWithLock finally block: {}, filename: {}", key, filename);
             }
+        }
+    }
+
+    @Override
+    public <T> T executeWithUploadLock(String uploadId, boolean exclusive, Supplier<T> action) {
+        RReadWriteLock sessionLock = redissonClient.getReadWriteLock(UPLOAD_LOCK_PREFIX + uploadId);
+        RLock lock = exclusive ? sessionLock.writeLock() : sessionLock.readLock();
+        try {
+            if(!lock.tryLock(10, TimeUnit.SECONDS)) {
+                throw new UploadException(409, "upload_busy", "upload is busy; retry the request");
+            }
+        } catch (InterruptedException exception) {
+            Thread.currentThread().interrupt();
+            throw new IllegalStateException("Upload lock acquisition interrupted", exception);
+        }
+        try {
+            return action.get();
+        } finally {
+            lock.unlock();
         }
     }
 
