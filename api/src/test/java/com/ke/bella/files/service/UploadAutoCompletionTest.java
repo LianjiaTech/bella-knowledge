@@ -115,6 +115,7 @@ public class UploadAutoCompletionTest {
         ReflectionTestUtils.setField(service, "sessionTtlHours", 24L);
         row.setUploadId(ID);
         row.setSpaceCode(SPACE);
+        row.setAkCode("original-ak");
         row.setAncestorId("");
         row.setFilename("a.txt");
         row.setPurpose("assistants");
@@ -129,7 +130,7 @@ public class UploadAutoCompletionTest {
         row.setCtime(LocalDateTime.now());
         row.setMtime(LocalDateTime.now());
         row.setExpiresAt(LocalDateTime.now().plusHours(1));
-        when(repo.queryByUploadId(ID, SPACE)).thenAnswer(call -> {
+        when(repo.queryByUploadId(ID)).thenAnswer(call -> {
             synchronized (row) {
                 return new FileUploadDB(row);
             }
@@ -184,7 +185,7 @@ public class UploadAutoCompletionTest {
     }
 
     private void setOperator() {
-        BellaContext.setOperator(Operator.builder().userId(1L).spaceCode(SPACE).build());
+        BellaContext.setOperator(Operator.builder().userId(1L).spaceCode("sp-b").managerAk("current-ak").build());
     }
 
     @After

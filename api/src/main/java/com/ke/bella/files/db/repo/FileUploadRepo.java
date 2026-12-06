@@ -42,11 +42,11 @@ public class FileUploadRepo implements BaseRepo {
                 .set(FILE_UPLOAD.EXPIRES_AT, row.getExpiresAt()).set(FILE_UPLOAD.CUID, row.getCuid())
                 .set(FILE_UPLOAD.CU_NAME, row.getCuName()).set(FILE_UPLOAD.CTIME, now).set(FILE_UPLOAD.MTIME, now)
                 .execute();
-        return queryByUploadId(row.getUploadId(), row.getSpaceCode());
+        return queryByUploadId(row.getUploadId());
     }
 
-    public FileUploadDB queryByUploadId(String uploadId, String spaceCode) {
-        return db.selectFrom(FILE_UPLOAD).where(FILE_UPLOAD.UPLOAD_ID.eq(uploadId).and(FILE_UPLOAD.SPACE_CODE.eq(spaceCode)))
+    public FileUploadDB queryByUploadId(String uploadId) {
+        return db.selectFrom(FILE_UPLOAD).where(FILE_UPLOAD.UPLOAD_ID.eq(uploadId))
                 .fetchOneInto(FileUploadDB.class);
     }
 

@@ -58,6 +58,7 @@ public class UploadAkOwnershipTest {
         session.setUploadId("upload-1");
         session.setFileId("file-upload-1");
         session.setSpaceCode("sp-a");
+        session.setAkCode("original-ak");
         session.setFilename("a.txt");
         session.setPurpose("assistants");
         session.setBucket("private");
@@ -72,7 +73,7 @@ public class UploadAkOwnershipTest {
         session.setStatus("PENDING");
         session.setCtime(LocalDateTime.now());
         session.setExpiresAt(LocalDateTime.now().plusHours(1));
-        when(repo.queryByUploadId("upload-1", "sp-a")).thenReturn(session);
+        when(repo.queryByUploadId("upload-1")).thenReturn(session);
         when(repo.startCompletion("upload-1", null, null)).thenReturn(true);
     }
 

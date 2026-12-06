@@ -441,7 +441,7 @@ public class UploadService {
     }
 
     private FileUploadDB findSession(String uploadId) {
-        FileUploadDB session = fileUploadRepo.queryByUploadId(uploadId, BellaContextHelper.getOperateSpaceCode());
+        FileUploadDB session = fileUploadRepo.queryByUploadId(uploadId);
         if(session == null) {
             throw new UploadException(404, "upload_not_found", "upload not found: " + uploadId);
         }

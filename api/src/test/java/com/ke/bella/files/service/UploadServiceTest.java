@@ -153,8 +153,8 @@ public class UploadServiceTest {
     }
 
     @Test
-    public void loadSessionQueriesByCallerSpaceAndRejectsMissingSession() {
-        when(fileUploadRepo.queryByUploadId("upload-1", SPACE_CODE)).thenReturn(null);
+    public void loadSessionQueriesByUploadIdAndRejectsMissingSession() {
+        when(fileUploadRepo.queryByUploadId("upload-1")).thenReturn(null);
 
         UploadException error = assertThrows(UploadException.class, () -> uploadService.cancel("upload-1"));
 
@@ -163,8 +163,17 @@ public class UploadServiceTest {
     }
 
     @Test
+    public void loadSessionIgnoresCurrentSpace() {
+        when(fileUploadRepo.queryByUploadId("upload-1"))
+                .thenReturn(sessionWith("PENDING", LocalDateTime.now().plusMinutes(1)));
+        BellaContext.setOperator(Operator.builder().userId(1L).spaceCode("sp-b").build());
+
+        assertEquals("pending", uploadService.get("upload-1").getStatus());
+    }
+
+    @Test
     public void loadSessionRejectsExpiredPendingSession() {
-        when(fileUploadRepo.queryByUploadId("upload-1", SPACE_CODE))
+        when(fileUploadRepo.queryByUploadId("upload-1"))
                 .thenReturn(sessionWith("PENDING", LocalDateTime.now().minusMinutes(1)));
 
         UploadException error = assertThrows(UploadException.class, () -> uploadService.cancel("upload-1"));
@@ -174,7 +183,7 @@ public class UploadServiceTest {
 
     @Test
     public void loadSessionAllowsExpiredCompletingSessionForRecovery() {
-        when(fileUploadRepo.queryByUploadId("upload-1", SPACE_CODE))
+        when(fileUploadRepo.queryByUploadId("upload-1"))
                 .thenReturn(sessionWith("COMPLETING", LocalDateTime.now().minusMinutes(1)));
 
         // 过期不再拦截 COMPLETING：cancel 走到 CAS 才失败，报状态冲突而非 upload_expired
@@ -185,7 +194,7 @@ public class UploadServiceTest {
 
     @Test
     public void cancelStaysIdempotentForExpiredCancelledSession() {
-        when(fileUploadRepo.queryByUploadId("upload-1", SPACE_CODE))
+        when(fileUploadRepo.queryByUploadId("upload-1"))
                 .thenReturn(sessionWith("CANCELLED", LocalDateTime.now().minusMinutes(1)));
 
         Upload result = uploadService.cancel("upload-1");
