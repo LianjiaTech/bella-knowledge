@@ -23,6 +23,7 @@ import org.springframework.web.multipart.MaxUploadSizeExceededException;
 import org.springframework.web.servlet.mvc.method.annotation.ResponseBodyAdvice;
 
 import com.ke.bella.files.annotations.FileAPI;
+import com.ke.bella.files.db.repo.FileEntryRepo.EntryReadNotReadyException;
 import com.ke.bella.files.protocol.CustomOpenAiError;
 import com.ke.bella.files.protocol.FileException.AuthorizationException;
 import com.ke.bella.files.protocol.FileException.FileNotFoundException;
@@ -76,7 +77,8 @@ public class FileApiResponseAdvice implements ResponseBodyAdvice<Object> {
             code = 401;
         } else if(e instanceof UploadException) {
             code = ((UploadException) e).getHttpStatus();
-        } else if(e instanceof FileNotFoundException || e instanceof ProgressNotFoundException) {
+        } else if(e instanceof FileNotFoundException || e instanceof ProgressNotFoundException
+                || e instanceof EntryReadNotReadyException) {
             code = 404;
         } else if(e instanceof MaxUploadSizeExceededException) {
             code = 413;
