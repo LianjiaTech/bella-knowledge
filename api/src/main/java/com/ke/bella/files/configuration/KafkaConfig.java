@@ -59,20 +59,31 @@ public class KafkaConfig {
     public BroadcastService kafkaBroadcastService(KafkaTemplate<String, Object> kafkaTemplate) {
         return (message, successCallback, failCallback) -> {
             Map<String, Object> snapshot = BellaContext.snapshot();
-            OpenAIFile file = (OpenAIFile) message.getData();
-            String key = file.getSpaceCode();
-            if(key == null || key.isEmpty()) {
-                key = file.getId();
+            String fileId = null;
+            if (message != null && message.getData() instanceof OpenAIFile) {
+                fileId = ((OpenAIFile) message.getData()).getId();
             }
-            kafkaTemplate.send(topic, key, message).addCallback(
-                    success -> {
-                        BellaContext.replace(snapshot);
-                        successCallback.run();
-                    },
-                    failure -> {
-                        BellaContext.replace(snapshot);
-                        failCallback.run();
-                    });
+            if (fileId == null || fileId.isEmpty()) {
+                kafkaTemplate.send(topic, message).addCallback(
+                        success -> {
+                            BellaContext.replace(snapshot);
+                            successCallback.run();
+                        },
+                        failure -> {
+                            BellaContext.replace(snapshot);
+                            failCallback.run();
+                        });
+            } else {
+                kafkaTemplate.send(topic, fileId, message).addCallback(
+                        success -> {
+                            BellaContext.replace(snapshot);
+                            successCallback.run();
+                        },
+                        failure -> {
+                            BellaContext.replace(snapshot);
+                            failCallback.run();
+                        });
+            }
         };
     }
 }

@@ -31,35 +31,52 @@ public class KafkaConfigTest {
     }
 
     @Test
-    public void broadcastsWithSpaceCodeAndRunsSuccessCallback() {
+    public void broadcastsWithFileIdAndRunsSuccessCallback() {
         FileBroadcasting<OpenAIFile> message = message("file-1", "space-a");
         SettableListenableFuture<SendResult<String, Object>> future = new SettableListenableFuture<>();
         Runnable successCallback = mock(Runnable.class);
         Runnable failCallback = mock(Runnable.class);
-        when(kafkaTemplate.send(TOPIC, "space-a", message)).thenReturn(future);
+        when(kafkaTemplate.send(TOPIC, "file-1", message)).thenReturn(future);
 
         broadcastService.broadcast(message, successCallback, failCallback);
         future.set(null);
 
-        verify(kafkaTemplate).send(TOPIC, "space-a", message);
+        verify(kafkaTemplate).send(TOPIC, "file-1", message);
         verify(successCallback).run();
         verify(failCallback, never()).run();
     }
 
     @Test
-    public void broadcastsWithFileIdAndRunsFailCallbackWithoutSpaceCode() {
-        FileBroadcasting<OpenAIFile> message = message("file-2", null);
+    public void broadcastsWithoutFileIdWithNoKeyAndRunsFailCallback() {
+        FileBroadcasting<OpenAIFile> message = message(null, "space-a");
         SettableListenableFuture<SendResult<String, Object>> future = new SettableListenableFuture<>();
         Runnable successCallback = mock(Runnable.class);
         Runnable failCallback = mock(Runnable.class);
-        when(kafkaTemplate.send(TOPIC, "file-2", message)).thenReturn(future);
+        when(kafkaTemplate.send(TOPIC, message)).thenReturn(future);
 
         broadcastService.broadcast(message, successCallback, failCallback);
         future.setException(new RuntimeException("send failed"));
 
-        verify(kafkaTemplate).send(TOPIC, "file-2", message);
+        verify(kafkaTemplate).send(TOPIC, message);
         verify(successCallback, never()).run();
         verify(failCallback).run();
+    }
+
+    @Test
+    public void broadcastsWithInvalidDataWithNoKey() {
+        FileBroadcasting<Object> message = new FileBroadcasting<>();
+        message.setData("invalid");
+        SettableListenableFuture<SendResult<String, Object>> future = new SettableListenableFuture<>();
+        Runnable successCallback = mock(Runnable.class);
+        Runnable failCallback = mock(Runnable.class);
+        when(kafkaTemplate.send(TOPIC, message)).thenReturn(future);
+
+        broadcastService.broadcast(message, successCallback, failCallback);
+        future.set(null);
+
+        verify(kafkaTemplate).send(TOPIC, message);
+        verify(successCallback).run();
+        verify(failCallback, never()).run();
     }
 
     private FileBroadcasting<OpenAIFile> message(String fileId, String spaceCode) {
