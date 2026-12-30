@@ -348,12 +348,22 @@ public class FileRepo implements BaseRepo {
         if(message != null) {
             rec.setMessage(message);
         }
-        int insertedNum = db(shardingKey).insertInto(FILE_PROGRESS)
+        db(shardingKey).insertInto(FILE_PROGRESS)
                 .set(rec)
+                .onDuplicateKeyUpdate()
+                .set(FILE_PROGRESS.STATUS, DSL.when(FILE_PROGRESS.PERCENT.lt(percent), status)
+                        .otherwise(FILE_PROGRESS.STATUS))
+                .set(FILE_PROGRESS.PERCENT, DSL.when(FILE_PROGRESS.PERCENT.lt(percent), percent)
+                        .otherwise(FILE_PROGRESS.PERCENT))
+                .set(FILE_PROGRESS.MESSAGE, message == null ? FILE_PROGRESS.MESSAGE
+                        : DSL.when(FILE_PROGRESS.PERCENT.lt(percent), message).otherwise(FILE_PROGRESS.MESSAGE))
+                .set(FILE_PROGRESS.MUID, DSL.when(FILE_PROGRESS.PERCENT.lt(percent), rec.getMuid())
+                        .otherwise(FILE_PROGRESS.MUID))
+                .set(FILE_PROGRESS.MU_NAME, DSL.when(FILE_PROGRESS.PERCENT.lt(percent), rec.getMuName())
+                        .otherwise(FILE_PROGRESS.MU_NAME))
+                .set(FILE_PROGRESS.MTIME, DSL.when(FILE_PROGRESS.PERCENT.lt(percent), rec.getMtime())
+                        .otherwise(FILE_PROGRESS.MTIME))
                 .execute();
-        if(insertedNum != 1) {
-            throw new IllegalStateException("insert progress failed, file_id: " + fileId + ", progress_name: " + progressName);
-        }
     }
 
     public void updateProgress(

@@ -662,11 +662,7 @@ public class FileService {
         String status = data.getStatus();
         String message = data.getMessage();
         Integer percent = data.getPercent();
-        if(fileRepo.queryProgress(fileId, progressName) == null) {
-            fileRepo.insertProgress(fileId, progressName, status, message, percent);
-        } else {
-            fileRepo.updateProgress(fileId, progressName, status, message, percent);
-        }
+        fileRepo.insertProgress(fileId, progressName, status, message, percent);
     }
 
     public Progress getProgress(
