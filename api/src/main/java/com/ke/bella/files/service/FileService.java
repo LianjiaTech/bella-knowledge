@@ -17,7 +17,6 @@ import javax.annotation.PostConstruct;
 import org.apache.commons.lang3.StringUtils;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.annotation.Lazy;
-import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -663,15 +662,7 @@ public class FileService {
         String status = data.getStatus();
         String message = data.getMessage();
         Integer percent = data.getPercent();
-        if(fileRepo.queryProgress(fileId, progressName) == null) {
-            try {
-                fileRepo.insertProgress(fileId, progressName, status, message, percent);
-            } catch (DuplicateKeyException e) {
-                fileRepo.updateProgress(fileId, progressName, status, message, percent);
-            }
-        } else {
-            fileRepo.updateProgress(fileId, progressName, status, message, percent);
-        }
+        fileRepo.insertProgress(fileId, progressName, status, message, percent);
     }
 
     public Progress getProgress(
